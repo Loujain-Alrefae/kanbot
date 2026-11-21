@@ -99,3 +99,16 @@ export function moveInList(todos: Todo[], todoId: string, toIndex: number): Todo
   const index = Math.min(Math.max(toIndex, 0), rest.length)
   return renumber([...rest.slice(0, index), moving, ...rest.slice(index)])
 }
+
+/* The only allowed moves on the board: to the next column, and (optionally) back to the previous one. */
+const ALLOW_BACKWARD = true
+
+export function canMoveBetween(from: TodoStatus, to: TodoStatus): boolean {
+  const step = TODO_STATUSES.indexOf(to) - TODO_STATUSES.indexOf(from)
+  return step === 1 || (ALLOW_BACKWARD && step === -1)
+}
+
+/* Columns a card in `from` may go to, in board order. */
+export function allowedTargets(from: TodoStatus): TodoStatus[] {
+  return TODO_STATUSES.filter((status) => canMoveBetween(from, status))
+}

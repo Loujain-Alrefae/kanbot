@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button"
 import { AiButton } from "@/features/ai/components/AiButton"
 import { CompleteSprintDialog } from "@/features/sprints/components/CompleteSprintDialog"
 import { useAnnounceMove } from "@/hooks/useAnnounceMove"
-import { boardTotals, locateInColumns } from "@/lib/board"
+import { boardTotals, locateInColumns ,canMoveBetween , allowedTargets } from "@/lib/board"
 import { END_OF_LIST, STATUS_LABELS } from "@/lib/todo"
 import { useAiUiStore } from "@/store/ai-ui.store"
 import { TODO_STATUSES } from "@/types/api"
@@ -14,6 +14,7 @@ import { useBoardMove } from "../hooks/useBoardMove"
 import { BoardColumn } from "./BoardColumn"
 import { SprintHeader } from "./SprintHeader"
 import { TodoCardPreview } from "./TodoCardPreview"
+import {toast} from "sonner"
 
 interface SprintBoardProps {
     board: SprintBoardResponse
@@ -44,7 +45,13 @@ export function SprintBoard({ board, onOpenTodo }: SprintBoardProps) {
     }
 
     function handleMenuMove(todo: Todo, status: TodoStatus) {
-        if (todo.status !== status) commitMove(todo, status, END_OF_LIST)
+        if (todo.status === status) return
+        if (!canMoveBetween(todo.status, status)) {
+        const names = allowedTargets(todo.status).map((s) => STATUS_LABELS[s]).join(" or ")
+        toast.info(`${todo.key} can only move to ${names}.`)
+        return
+        }
+        commitMove(todo, status, END_OF_LIST)
     }
 
     const dnd = useBoardDnd({ columns: board.columns, onMove: commitMove })

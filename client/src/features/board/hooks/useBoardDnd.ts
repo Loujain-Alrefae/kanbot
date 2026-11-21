@@ -2,15 +2,15 @@ import { PointerSensor, closestCorners, useSensor, useSensors } from "@dnd-kit/c
 import type { Active, DragEndEvent, DragOverEvent, DragStartEvent, Over, UniqueIdentifier } from "@dnd-kit/core"
 import { useState } from "react"
 import { useDraft } from "@/hooks/useDraft"
-import { locateInColumns, moveInColumns } from "@/lib/board"
 import type { BoardColumns } from "@/lib/board"
 import { TODO_STATUSES } from "@/types/api"
 import type { Todo, TodoStatus } from "@/types/api"
+import { toast } from "sonner"
+import { allowedTargets, canMoveBetween, locateInColumns, moveInColumns } from "@/lib/board"
+import { STATUS_LABELS } from "@/lib/todo"
 
 interface Options {
-  /** The board as the cache has it. */
   columns: BoardColumns
-  /** Called once per real move. Never when a card is dropped where it started. */
   onMove: (todo: Todo, status: TodoStatus, position: number) => void
 }
 
@@ -62,11 +62,20 @@ export function useBoardDnd({ columns, onMove }: Options) {
 
   function handleDragOver({ active, over }: DragOverEvent) {
     if (!over) return
-    const from = locateInColumns(shown, String(active.id))
+    const id = String(active.id)
+    const origin = locateInColumns(columns, id) // where the card really is (the cache), not the drag copy
     const target = resolveTarget(shown, over.id)
+    if (!origin || !target) return
+
+    // A column the card may not go to: show it as it is, no gap opens there.
+    if (target.status !== origin.status && !canMoveBetween(origin.status, target.status)) {
+      clearDraft()
+      return
+    }
+
     // Inside the same column the sortable list animates the gap by itself and the drop decides.
-    // Only crossing into another column changes the copy, so the cards there make room.
-    if (!from || !target || from.status === target.status) return
+    const from = locateInColumns(shown, id)
+    if (!from || from.status === target.status) return
     setDraft(placeCard(shown, active, over))
   }
 
@@ -84,6 +93,13 @@ export function useBoardDnd({ columns, onMove }: Options) {
     const final = placeCard(shown, active, over)
     const end = locateInColumns(final, id)
 
+    if (start && end && start.status !== end.status && !canMoveBetween(start.status, end.status)) {
+      const names = allowedTargets(start.status).map((status) => STATUS_LABELS[status]).join(" or ")
+      toast.info(`${columns[start.status][start.index].key} can only move to ${names}.`)
+      clearDraft()
+      return
+    }
+
     // Same place as before (or something odd): nothing to send.
         if (!start || !end || (start.status === end.status && start.index === end.index)) {
         clearDraft()
@@ -100,17 +116,15 @@ export function useBoardDnd({ columns, onMove }: Options) {
     }
 
     return {
-        /** Render these: the copy while dragging, otherwise the cache. */
         columns: shown,
-        /** The card being dragged, for the overlay. */
         activeTodo,
         contextProps: {
-        sensors,
-        collisionDetection: closestCorners,
-        onDragStart: handleDragStart,
-        onDragOver: handleDragOver,
-        onDragEnd: handleDragEnd,
-        onDragCancel: handleDragCancel,
-        },
+          sensors,
+          collisionDetection: closestCorners,
+          onDragStart: handleDragStart,
+          onDragOver: handleDragOver,
+          onDragEnd: handleDragEnd,
+          onDragCancel: handleDragCancel,
+      },
     }
 }

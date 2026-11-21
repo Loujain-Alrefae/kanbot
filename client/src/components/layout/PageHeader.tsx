@@ -2,6 +2,7 @@ import type { ReactNode } from "react"
 import { useMatch } from "react-router"
 import { ThemeToggle } from "@/components/ThemeToggle"
 import { AskAiButton } from "@/features/ai/components/AskAiButton"
+import { ShortcutsHelpButton } from "@/components/ShortcutsHelpButton"
 
 interface PageHeaderProps {
     title: string
@@ -22,6 +23,7 @@ export function PageHeader({ title, meta, actions }: PageHeaderProps) {
 
         <div className="flex items-center gap-4">
             {actions}
+            <ShortcutsHelpButton />
             {inProject && <AskAiButton />}
             <ThemeToggle variant="outline" className="hidden size-10 lg:inline-flex" />
         </div>

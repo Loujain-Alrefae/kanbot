@@ -16,6 +16,8 @@ import { useSidebarStore } from "@/store/sidebar.store"
 import { cn } from "@/lib/utils"
 import icon from "@/assets/kanbot-icon.svg"
 import { ProjectSwitcher } from "./ProjectSwitcher"
+import { useState } from "react"
+import { ConfirmDialog } from "@/components/ConfirmDialog"
 
 interface NavItemProps {
   to: string
@@ -67,6 +69,7 @@ export function Sidebar({ collapsed = false, showToggle = false, onNavigate }: S
   const user = useAuthStore((s) => s.user)
   const logout = useLogout()
   const toggleSidebar = useSidebarStore((s) => s.toggle)
+  const [confirmLogout, setConfirmLogout] = useState(false)
 
   const initials = (user?.name ?? "?")
     .split(" ")
@@ -152,7 +155,7 @@ export function Sidebar({ collapsed = false, showToggle = false, onNavigate }: S
                 </p>
               </div>
               <div className="flex shrink-0 items-center gap-0.5">
-                <Button variant="ghost" size="icon" className="size-8" onClick={logout} aria-label="Log out" title="Log out">
+                <Button variant="ghost" size="icon" className="size-8" onClick={() => setConfirmLogout(true)} aria-label="Log out" title="Log out">
                   <LogOut className="size-5" aria-hidden="true" />
                 </Button>
               </div>
@@ -160,6 +163,19 @@ export function Sidebar({ collapsed = false, showToggle = false, onNavigate }: S
           )}
         </div>
       </div>
+            <ConfirmDialog
+        open={confirmLogout}
+        onOpenChange={setConfirmLogout}
+        title="Log out of Kanbot?"
+        description="You will need to log in again to see your projects."
+        confirmLabel="Log out"
+        confirmVariant="default"
+        onConfirm={() => {
+          setConfirmLogout(false)
+          onNavigate?.() // closes the mobile sheet, if the sidebar is inside it
+          logout()
+        }}
+      />
     </div>
   )
 }
