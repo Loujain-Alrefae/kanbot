@@ -1,0 +1,80 @@
+/**
+ * Internal record shapes stored by the database layer.
+ * Types only: importing this file has no side effects (it never reads db.json).
+ */
+import type {
+    SprintStats,
+    SprintStatus,
+    SprintSummary,
+    StoryPoints,
+    TodoPriority,
+    TodoStatus,
+    TodoType,
+} from '../types/api.js';
+
+// ── Records (internal shapes — convert with serializers before sending) ──
+
+export interface UserRecord {
+    id: string;
+    name: string;
+    email: string;
+    passwordHash: string;
+    createdAt: string;
+}
+
+export interface ProjectRecord {
+    id: string;
+    userId: string;
+    name: string;
+    key: string;
+    description: string;
+    /** Next number for todo keys (KAN-<n>). */
+    nextTodoNumber: number;
+    /** Next number for default sprint names (Sprint <n>). */
+    nextSprintNumber: number;
+    createdAt: string;
+    updatedAt: string;
+}
+
+export interface SprintRecord {
+    id: string;
+    projectId: string;
+    name: string;
+    goal: string;
+    startDate: string | null;
+    endDate: string | null;
+    status: SprintStatus;
+    startedAt: string | null;
+    completedAt: string | null;
+    /** Snapshot taken when the sprint is completed. */
+    completedStats: (SprintStats & { carriedOver: number }) | null;
+    summary: SprintSummary | null;
+    createdAt: string;
+    updatedAt: string;
+}
+
+export interface TodoRecord {
+    id: string;
+    projectId: string;
+    sprintId: string | null;
+    key: string;
+    title: string;
+    description: string;
+    type: TodoType;
+    status: TodoStatus;
+    priority: TodoPriority;
+    storyPoints: StoryPoints | null;
+    labels: string[];
+    dueDate: string | null;
+    order: number;
+    createdAt: string;
+    updatedAt: string;
+    completedAt: string | null;
+}
+
+export interface Data {
+    users: UserRecord[];
+    projects: ProjectRecord[];
+    sprints: SprintRecord[];
+    todos: TodoRecord[];
+}

@@ -2,82 +2,11 @@ import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { rename, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { env } from '../config/env.js';
-import type {
-  SprintStats,
-  SprintStatus,
-  SprintSummary,
-  StoryPoints,
-  TodoPriority,
-  TodoStatus,
-  TodoType,
-} from '../types/api.js';
+import type { Data } from './records.js';
 
-// ── Records (internal shapes — convert with serializers before sending) ──
-
-export interface UserRecord {
-  id: string;
-  name: string;
-  email: string;
-  passwordHash: string;
-  createdAt: string;
-}
-
-export interface ProjectRecord {
-  id: string;
-  userId: string;
-  name: string;
-  key: string;
-  description: string;
-  /** Next number for todo keys (KAN-<n>). */
-  nextTodoNumber: number;
-  /** Next number for default sprint names (Sprint <n>). */
-  nextSprintNumber: number;
-  createdAt: string;
-  updatedAt: string;
-}
-
-export interface SprintRecord {
-  id: string;
-  projectId: string;
-  name: string;
-  goal: string;
-  startDate: string | null;
-  endDate: string | null;
-  status: SprintStatus;
-  startedAt: string | null;
-  completedAt: string | null;
-  /** Snapshot taken when the sprint is completed. */
-  completedStats: (SprintStats & { carriedOver: number }) | null;
-  summary: SprintSummary | null;
-  createdAt: string;
-  updatedAt: string;
-}
-
-export interface TodoRecord {
-  id: string;
-  projectId: string;
-  sprintId: string | null;
-  key: string;
-  title: string;
-  description: string;
-  type: TodoType;
-  status: TodoStatus;
-  priority: TodoPriority;
-  storyPoints: StoryPoints | null;
-  labels: string[];
-  dueDate: string | null;
-  order: number;
-  createdAt: string;
-  updatedAt: string;
-  completedAt: string | null;
-}
-
-export interface Data {
-  users: UserRecord[];
-  projects: ProjectRecord[];
-  sprints: SprintRecord[];
-  todos: TodoRecord[];
-}
+// The record types now live in ./records.ts. They are re-exported here so
+// existing imports from '../db/store.js' keep working unchanged.
+export type { Data, ProjectRecord, SprintRecord, TodoRecord, UserRecord } from './records.js';
 
 const empty = (): Data => ({ users: [], projects: [], sprints: [], todos: [] });
 
