@@ -1,32 +1,38 @@
 import cors from 'cors';
-import express from 'express';
+import express, { type RequestHandler, type Router } from 'express';
 import helmet from 'helmet';
 import { env } from './config/env.js';
-import { requireAuth } from './middleware/auth.js';
 import { errorHandler, notFoundHandler } from './middleware/errorHandler.js';
 import { requestLogger } from './middleware/requestLogger.js';
-import { aiRouter } from './routes/ai.routes.js';
-import { authRouter } from './routes/auth.routes.js';
-import { projectsRouter } from './routes/projects.routes.js';
-import { sprintsRouter } from './routes/sprints.routes.js';
-import { todosRouter } from './routes/todos.routes.js';
 import type { HealthResponse } from './types/api.js';
 
-export function createApp() {
+interface ApplicationRoutes {
+  requireAuth: RequestHandler;
+  auth: Router;
+  board: Router;
+  projects: Router;
+  todos: Router;
+  sprints: Router;
+  ai: Router;
+}
+
+export function createApp(routes: ApplicationRoutes) {
   const app = express();
 
   app.use(helmet());
   app.use(cors({ origin: env.clientOrigins }));
   app.use(express.json({ limit: '1mb' }));
+  app.use((_req, res, next) => { if (!res.destroyed) next(); });
   if (env.NODE_ENV !== 'test') app.use(requestLogger);
 
   app.get('/api/health', (_req, res) => {
     res.json({ status: 'ok', version: '1.0.0', time: new Date().toISOString() } satisfies HealthResponse);
   });
 
-  app.use('/api/auth', authRouter);
-  app.use('/api/projects', requireAuth, projectsRouter);
-  app.use('/api', requireAuth, todosRouter, sprintsRouter, aiRouter);
+  app.use('/api/auth', routes.auth);
+  app.use('/api', routes.requireAuth);
+  app.use('/api/projects', routes.projects);
+  app.use('/api', routes.board, routes.todos, routes.sprints, routes.ai);
 
   app.use(notFoundHandler);
   app.use(errorHandler);

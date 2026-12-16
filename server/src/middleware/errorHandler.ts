@@ -1,4 +1,5 @@
 import type { ErrorRequestHandler, RequestHandler } from 'express';
+import { StorageError } from '../db/storage.js';
 import { AppError } from '../lib/errors.js';
 
 export const notFoundHandler: RequestHandler = (req, _res, next) => {
@@ -17,6 +18,10 @@ export const errorHandler: ErrorRequestHandler = (err, _req, res, _next) => {
     });
     return;
   }
-  console.error(err);
+  if (err instanceof StorageError && err.code === 'COMMIT_UNKNOWN') {
+    console.error('Storage COMMIT_UNKNOWN: reconcile the target and retained evidence before enabling writes.');
+  } else {
+    console.error(err);
+  }
   res.status(500).json({ error: { code: 'INTERNAL_ERROR', message: 'Something went wrong on our side.' } });
 };

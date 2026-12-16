@@ -11,132 +11,14 @@
  * database constraints, transactions and rollback, concurrency, connection failures, or
  * that data survives a restart.
  *
- * Backends: STORAGE=json (default). STORAGE=postgres is only prepared: its safety checks
- * run today, but the backend itself arrives in Phase 3. Only setup() is backend-specific.
+ * Backends: STORAGE=json (default) or STORAGE=postgres on the approved isolated test database.
  */
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
-import type { Server } from 'node:http';
-import type { AddressInfo } from 'node:net';
-import { tmpdir } from 'node:os';
-import { basename, dirname, join, resolve } from 'node:path';
+import { startMockApplication } from './mock-application-fixture.js';
+import { readStorageMode } from '../db/postgres/config.js';
 
-const STORAGE = (process.env.STORAGE ?? 'json').trim().toLowerCase();
-
-// ── SETUP / TEARDOWN (the only storage-specific part) ───────────────────
-type Backend = { base: string; stop: () => Promise<void> };
-
-/** The temporary folder created by setup(); removed in the final cleanup, whatever the outcome. */
-let tempDir: string | undefined;
-
-const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '[::1]']);
-
-/** Refuses anything that is not clearly a database dedicated to tests. Pure: connects to nothing. */
-function assertSafeTestDatabase(e: NodeJS.ProcessEnv) {
-  const raw = e.TEST_DATABASE_URL?.trim();
-  if (!raw) throw new Error('TEST_DATABASE_URL is required for STORAGE=postgres (there is no fallback to DATABASE_URL).');
-  let url: URL;
-  try {
-    url = new URL(raw);
-  } catch {
-    throw new Error('TEST_DATABASE_URL is not a valid URL.');
-  }
-  if (url.protocol !== 'postgres:' && url.protocol !== 'postgresql:') {
-    throw new Error('TEST_DATABASE_URL must start with postgres:// or postgresql://');
-  }
-  const dbName = decodeURIComponent(url.pathname.replace(/^\//, ''));
-  const host = url.hostname.toLowerCase();
-  if (!/(^|[_-])test$/i.test(dbName)) {
-    throw new Error(`Refusing to run: database name "${dbName}" must end with "_test" or "-test" (or be "test").`);
-  }
-  if (/prod/i.test(dbName) || /prod/i.test(host)) {
-    throw new Error('Refusing to run: the database name or host looks like production.');
-  }
-  const main = e.DATABASE_URL?.trim();
-  if (main) {
-    let same = main === raw;
-    try {
-      const m = new URL(main);
-      same ||=
-        m.hostname.toLowerCase() === host &&
-        (m.port || '5432') === (url.port || '5432') &&
-        decodeURIComponent(m.pathname.replace(/^\//, '')) === dbName;
-    } catch {
-      // DATABASE_URL is not a URL: only the exact-string comparison above applies
-    }
-    if (same) throw new Error('Refusing to run: TEST_DATABASE_URL points to the same database as DATABASE_URL.');
-  }
-  if (!LOCAL_HOSTS.has(host) && e.ALLOW_REMOTE_TEST_DB !== '1') {
-    throw new Error(
-      `Refusing to run: host "${host}" is not local. Set ALLOW_REMOTE_TEST_DB=1 only for a database that exists solely for tests.`,
-    );
-  }
-}
-
-/** Stops listening and drops open connections. Safe to call on a server that is not listening. */
-function closeServer(server: Server): Promise<void> {
-  return new Promise<void>((done) => {
-    if (!server.listening) return done();
-    server.close(() => done());
-    server.closeAllConnections();
-  });
-}
-
-/** Deletes only the folder this script created: a direct child of the OS temp dir named kanbot-contract-*. */
-function removeTempDir(dir: string) {
-  const target = resolve(dir);
-  if (dirname(target) !== resolve(tmpdir()) || !basename(target).startsWith('kanbot-contract-')) {
-    throw new Error(`Refusing to delete "${target}": it is not a folder created by this script.`);
-  }
-  rmSync(target, { recursive: true, force: true });
-}
-
-async function setup(): Promise<Backend> {
-  if (process.env.NODE_ENV === 'production') {
-    throw new Error('Refusing to run the contract tests with NODE_ENV=production.');
-  }
-  if (STORAGE === 'postgres') {
-    assertSafeTestDatabase(process.env);
-    throw new Error('STORAGE=postgres passed the safety checks, but the PostgreSQL backend does not exist yet (Phase 3).');
-  }
-  if (STORAGE !== 'json') {
-    throw new Error(`Unknown STORAGE "${STORAGE}". Use "json" (or "postgres" from Phase 3).`);
-  }
-
-  // JSON backend: a brand-new temporary folder and file, never ./data/db.json
-  tempDir = mkdtempSync(join(tmpdir(), 'kanbot-contract-'));
-  const file = join(tempDir, 'db.json');
-  process.env.DATA_FILE = file;
-  process.env.NODE_ENV = 'test';
-  process.env.AI_API_KEY = ''; // always the mock assistant
-  delete process.env.DATABASE_URL; // nothing in this process may reach a real database
-
-  // prove the app will really use the temporary file and the mock AI
-  const { env } = await import('../config/env.js');
-  assert.equal(resolve(env.DATA_FILE), resolve(file), 'the app would not use the temporary database file');
-  assert.equal(env.aiEnabled, false, 'the real AI provider must never be called by the tests');
-
-  const { db } = await import('../db/store.js');
-  const { createApp } = await import('../app.js');
-  const server = createApp().listen(0);
-  try {
-    await new Promise<void>((done, reject) => {
-      server.once('listening', () => done());
-      server.once('error', reject);
-    });
-    return {
-      base: `http://localhost:${(server.address() as AddressInfo).port}/api`,
-      stop: async () => {
-        await closeServer(server);
-        await db.flush(); // let any pending write finish before the folder is deleted
-      },
-    };
-  } catch (err) {
-    await closeServer(server); // initialisation failed after the server was created: do not leave it open
-    throw err;
-  }
-}
-// ────────────────────────────────────────────────────────────────────────
+const STORAGE = readStorageMode(process.env.STORAGE);
+type Backend = Awaited<ReturnType<typeof startMockApplication>>;
 
 let base = '';
 
@@ -272,19 +154,19 @@ async function run() {
 
   // ── 1 ─────────────────────────────────────────────────────────────────
   await step('auth: shapes, e-mail case, duplicate, login errors, bad tokens', async () => {
-    const reg = ok(await call('POST', '/auth/register', { name: 'Sara', email: 'Sara@Contract.dev', password: 'password123' }, ''), 201);
+    const reg = ok(await call('POST', '/auth/register', { name: 'Sara', email: 'Sara@Contract.dev', password: 'synthetic-http-fixture-only' }, ''), 201);
     assert.deepEqual(keys(reg), ['token', 'user']);
     assert.deepEqual(keys(reg.user), USER_KEYS);
     assert.equal(reg.user.email, 'sara@contract.dev');
     assert.match(reg.user.createdAt, ISO);
-    fail(await call('POST', '/auth/register', { name: 'S', email: 'SARA@contract.dev', password: 'password123' }, ''), 409, 'CONFLICT', 'email');
+    fail(await call('POST', '/auth/register', { name: 'S', email: 'SARA@contract.dev', password: 'synthetic-http-fixture-only' }, ''), 409, 'CONFLICT', 'email');
 
     const wrong = fail(await call('POST', '/auth/login', { email: 'sara@contract.dev', password: 'nope-nope' }, ''), 401, 'UNAUTHORIZED');
-    const unknown = fail(await call('POST', '/auth/login', { email: 'nobody@contract.dev', password: 'password123' }, ''), 401, 'UNAUTHORIZED');
+    const unknown = fail(await call('POST', '/auth/login', { email: 'nobody@contract.dev', password: 'synthetic-http-fixture-only' }, ''), 401, 'UNAUTHORIZED');
     assert.equal(wrong.message, 'Incorrect email or password.');
     assert.equal(unknown.message, wrong.message);
 
-    const login = ok(await call('POST', '/auth/login', { email: 'SARA@contract.DEV', password: 'password123' }, ''));
+    const login = ok(await call('POST', '/auth/login', { email: 'SARA@contract.DEV', password: 'synthetic-http-fixture-only' }, ''));
     tokenA = login.token;
     const me = ok(await call('GET', '/auth/me', undefined, tokenA));
     assert.deepEqual(keys(me), ['user']);
@@ -659,7 +541,7 @@ async function run() {
     fail(await call('PATCH', `/todos/${other.id}`, { sprintId: S2 }), 404, 'NOT_FOUND'); // sprint of another project
     fail(await call('POST', `/projects/${P}/sprints`, { todoIds: [other.id] }), 400, 'VALIDATION_ERROR', 'todoIds.0');
 
-    const regB = ok(await call('POST', '/auth/register', { name: 'Omar', email: 'omar@contract.dev', password: 'password123' }, ''), 201);
+    const regB = ok(await call('POST', '/auth/register', { name: 'Omar', email: 'omar@contract.dev', password: 'synthetic-http-fixture-only' }, ''), 201);
     token = regB.token;
     assert.equal(ok(await call('GET', '/projects')).projects.length, 0);
     const t1 = idOf('CTR-1');
@@ -740,18 +622,9 @@ async function run() {
 
 let backend: Backend | undefined;
 try {
-  backend = await setup();
+  backend = await startMockApplication();
   base = backend.base;
   await run();
 } finally {
-  try {
-    await backend?.stop();
-  } catch (err) {
-    console.error('cleanup warning: the test server did not stop cleanly:', err);
-  }
-  try {
-    if (tempDir) removeTempDir(tempDir);
-  } catch (err) {
-    console.error('cleanup warning: could not remove the temporary test folder:', err);
-  }
+  await backend?.stop();
 }

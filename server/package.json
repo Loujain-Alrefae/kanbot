@@ -9,12 +9,33 @@
   },
   "scripts": {
     "dev": "tsx watch src/index.ts",
-    "build": "tsc -p tsconfig.json",
+    "build": "tsc -p tsconfig.json && node scripts/copy-migrations.mjs",
     "start": "node dist/index.js",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "seed": "tsx src/scripts/seed.ts",
     "smoke": "tsx src/scripts/smoke.ts",
-    "contract": "tsx src/scripts/contract.ts"
+    "contract": "tsx src/scripts/contract.ts",
+    "test:storage": "tsx --test src/scripts/storage.test.ts",
+    "test:json-storage": "tsx --test src/scripts/json-storage.test.ts",
+    "test:json-recovery": "tsx --test src/scripts/json-recovery.test.ts",
+    "test:backup-restore": "tsx src/scripts/validate-json-backup.ts",
+    "test:lifecycle": "tsx --test src/scripts/lifecycle.test.ts",
+    "test:auth-storage": "tsx --test src/scripts/auth-storage.test.ts",
+    "test:board-reads": "tsx --test src/scripts/board-reads.test.ts",
+    "test:board-writes": "tsx --test src/scripts/board-writes.test.ts",
+    "test:ai-storage": "tsx --test src/scripts/ai-storage.test.ts",
+    "test:cp5-integration": "tsx --test src/scripts/cp5-integration.test.ts",
+    "test:postgres-schema": "tsx --test src/scripts/postgres-schema.test.ts",
+    "test:postgres-read": "tsx --test src/scripts/postgres-read.test.ts",
+    "test:postgres-write": "tsx --test src/scripts/postgres-write.test.ts",
+    "test:storage-text": "tsx --test src/scripts/storage-text.test.ts",
+    "test:postgres-application": "tsx --test src/scripts/postgres-application.test.ts",
+    "test:migration-guards": "tsx --test src/scripts/migration-guards.test.ts",
+    "test:migration-rehearsal": "tsx --test src/scripts/migration-rehearsal.test.ts",
+    "test:local-final": "tsx --test src/scripts/local-final.test.ts",
+    "test:local-cutover": "tsx --test src/scripts/local-cutover.test.ts",
+    "test:real-rehearsal": "tsx --test src/scripts/real-rehearsal.test.ts",
+    "test:real-rehearsal-acl": "tsx --test src/scripts/real-rehearsal-acl.test.ts"
   },
   "dependencies": {
     "cors": "^2.8.6",
@@ -23,6 +44,7 @@
     "express-rate-limit": "^8.7.2",
     "helmet": "^8.3.0",
     "jsonwebtoken": "^9.0.3",
+    "pg": "^8.23.1",
     "zod": "^4.6.7"
   },
   "devDependencies": {
@@ -30,6 +52,7 @@
     "@types/express": "^5.0.6",
     "@types/jsonwebtoken": "^9.0.10",
     "@types/node": "^26.6.6",
+    "@types/pg": "^8.23.1",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2"
   }

@@ -2,16 +2,15 @@ import { randomUUID } from 'node:crypto';
 import { Router } from 'express';
 import { rateLimit } from 'express-rate-limit';
 import { z } from 'zod';
-import { db } from '../db/store.js';
+import type { UserRecord } from '../db/records.js';
+import { StorageError, type Storage } from '../db/storage.js';
 import { AppError } from '../lib/errors.js';
 import { signToken } from '../lib/jwt.js';
 import { hashPassword, verifyPassword } from '../lib/password.js';
-import { currentUser, requireAuth } from '../middleware/auth.js';
-import { parse } from '../middleware/validate.js';
-import { toUser } from '../services/board.service.js';
+import { currentUser, createRequireAuth, toUserIdentity } from '../middleware/auth.js';
+import { parseShape, validateRequestText } from '../middleware/validate.js';
+import { trackHandler } from '../request-work.js';
 import type { AuthResponse, MeResponse } from '../types/api.js';
-
-export const authRouter = Router();
 
 const authLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
@@ -35,34 +34,52 @@ const loginSchema = z.object({
   password: z.string().min(1, 'Password is required'),
 });
 
-authRouter.post('/register', authLimiter, async (req, res) => {
-  const body = parse(registerSchema, req.body);
-  if (db.data.users.some((u) => u.email === body.email)) {
-    throw new AppError(409, 'CONFLICT', 'An account with this email already exists.', [
-      { path: 'email', message: 'An account with this email already exists.' },
-    ]);
-  }
-  const user = {
-    id: randomUUID(),
-    name: body.name,
-    email: body.email,
-    passwordHash: await hashPassword(body.password),
-    createdAt: new Date().toISOString(),
-  };
-  db.write((d) => d.users.push(user));
-  res.status(201).json({ token: signToken(user.id), user: toUser(user) } satisfies AuthResponse);
-});
+function duplicateEmail() {
+  const message = 'An account with this email already exists.';
+  return new AppError(409, 'CONFLICT', message, [{ path: 'email', message }]);
+}
 
-authRouter.post('/login', authLimiter, async (req, res) => {
-  const body = parse(loginSchema, req.body);
-  const user = db.data.users.find((u) => u.email === body.email);
-  if (!user || !(await verifyPassword(body.password, user.passwordHash))) {
-    // Same message for both cases so emails can't be enumerated.
-    throw new AppError(401, 'UNAUTHORIZED', 'Incorrect email or password.');
-  }
-  res.json({ token: signToken(user.id), user: toUser(user) } satisfies AuthResponse);
-});
+export function createAuthRouter(storage: Storage) {
+  const router = Router();
 
-authRouter.get('/me', requireAuth, (req, res) => {
-  res.json({ user: toUser(currentUser(req)) } satisfies MeResponse);
-});
+  router.post('/register', authLimiter, trackHandler(async (req, res) => {
+    const body = parseShape(registerSchema, req.body);
+    validateRequestText({ name: body.name, email: body.email });
+    if (await storage.read((tx) => tx.findUserByEmail(body.email))) throw duplicateEmail();
+
+    const id = randomUUID();
+    const user: UserRecord = {
+      id,
+      name: body.name,
+      email: body.email,
+      passwordHash: await hashPassword(body.password),
+      createdAt: new Date().toISOString(),
+    };
+    const identity = await storage.write({ kind: 'registration', email: user.email }, async (tx) => {
+      if (await tx.findUserByEmail(user.email)) throw duplicateEmail();
+      await tx.insertUser(user);
+      return toUserIdentity(user);
+    }).catch((error: unknown) => {
+      if (error instanceof StorageError && error.code === 'DUPLICATE_EMAIL') throw duplicateEmail();
+      throw error;
+    });
+
+    res.status(201).json({ token: signToken(identity.id), user: identity } satisfies AuthResponse);
+  }));
+
+  router.post('/login', authLimiter, trackHandler(async (req, res) => {
+    const body = parseShape(loginSchema, req.body);
+    validateRequestText({ email: body.email });
+    const user = await storage.read((tx) => tx.findUserByEmail(body.email));
+    if (!user || !(await verifyPassword(body.password, user.passwordHash))) {
+      // Same message for both cases so emails can't be enumerated.
+      throw new AppError(401, 'UNAUTHORIZED', 'Incorrect email or password.');
+    }
+    res.json({ token: signToken(user.id), user: toUserIdentity(user) } satisfies AuthResponse);
+  }));
+
+  router.get('/me', createRequireAuth(storage), (req, res) => {
+    res.json({ user: currentUser(req) } satisfies MeResponse);
+  });
+  return router;
+}

@@ -1,5 +1,6 @@
 import { env } from '../config/env.js';
 import { aiError } from '../lib/errors.js';
+import { invalidStorageText } from '../lib/storage-text.js';
 
 export interface LlmMessage {
   role: 'system' | 'user' | 'assistant';
@@ -33,21 +34,24 @@ export async function complete(messages: LlmMessage[], opts: { maxTokens?: numbe
     throw aiError(timedOut ? 'The AI took too long to answer. Try again.' : 'Could not reach the AI provider.');
   }
 
-  const text = await res.text();
   if (!res.ok) {
+    const text = await res.text();
     console.error(`AI provider error ${res.status}: ${text.slice(0, 500)}`);
     if (res.status === 401 || res.status === 403) throw aiError('The AI provider rejected the API key (check AI_API_KEY).');
     if (res.status === 429) throw aiError('The AI provider rate limit was reached. Wait a moment and try again.');
     throw aiError(`The AI provider returned an error (${res.status}).`);
   }
+  let content: string | undefined;
   try {
+    const text = new TextDecoder('utf-8', { fatal: true }).decode(await res.arrayBuffer());
     const json = JSON.parse(text) as { choices?: { message?: { content?: string | null } }[] };
-    const content = json.choices?.[0]?.message?.content?.trim();
-    if (content) return content;
+    content = json.choices?.[0]?.message?.content?.trim();
   } catch {
     // fall through
   }
-  throw aiError('The AI returned an empty answer. Try again.');
+  if (!content) throw aiError('The AI returned an empty answer. Try again.');
+  if (invalidStorageText(content)) throw aiError('The AI returned text that cannot be saved.');
+  return content;
 }
 
 /** Pulls the first JSON object out of a reply (models love wrapping JSON in ```fences``` or prose). */
@@ -58,7 +62,9 @@ export function extractJson(reply: string): unknown {
   const end = candidate.lastIndexOf('}');
   if (start === -1 || end <= start) throw aiError('The AI answer was not in the expected format. Try again.');
   try {
-    return JSON.parse(candidate.slice(start, end + 1));
+    const data: unknown = JSON.parse(candidate.slice(start, end + 1));
+    if (invalidStorageText(data)) throw aiError('The AI answer contained invalid text.');
+    return data;
   } catch {
     throw aiError('The AI answer was not in the expected format. Try again.');
   }

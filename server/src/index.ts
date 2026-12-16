@@ -1,17 +1,23 @@
-import { createApp } from './app.js';
-import { env } from './config/env.js';
-import { db } from './db/store.js';
+import { prepareApplication } from './composition.js';
+import { runApplication } from './http-lifecycle.js';
 
-const server = createApp().listen(env.PORT, () => {
-  console.log(`Kanbot API listening on http://localhost:${env.PORT}/api`);
-  console.log(`  CORS origin(s): ${env.clientOrigins.join(', ')}`);
-  console.log(`  AI assistant:   ${env.aiEnabled ? `${env.AI_MODEL} via ${env.AI_BASE_URL}` : 'mock (set AI_API_KEY in .env for a real model)'}`);
-});
+let reportedFailure = false;
 
-async function shutdown() {
-  server.close();
-  await db.flush();
-  process.exit(0);
+function errorKinds(error: unknown): string {
+  if (error instanceof AggregateError) return error.errors.map(errorKinds).join(', ');
+  if (error instanceof Error && 'code' in error && typeof error.code === 'string') return error.code;
+  return error instanceof Error ? error.name : 'Unknown error';
 }
-process.on('SIGINT', shutdown);
-process.on('SIGTERM', shutdown);
+
+function reportFailure(error: unknown) {
+  if (reportedFailure) return;
+  reportedFailure = true;
+  process.exitCode = 1;
+  console.error(`Kanbot startup or shutdown failed (${errorKinds(error)}).`);
+}
+
+const runtime = runApplication(prepareApplication, { signals: true, onShutdownError: reportFailure });
+void runtime.ready.then((server) => {
+  const address = server?.address();
+  if (address && typeof address !== 'string') console.log(`Kanbot API listening on http://localhost:${address.port}/api`);
+}, reportFailure);

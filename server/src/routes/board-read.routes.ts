@@ -1,0 +1,110 @@
+import { Router } from 'express';
+import { z } from 'zod';
+import type { Storage } from '../db/storage.js';
+import { currentUser } from '../middleware/auth.js';
+import { parse } from '../middleware/validate.js';
+import { trackHandler } from '../request-work.js';
+import {
+  readOwnedProject,
+  readOwnedSprint,
+  readOwnedTodo,
+  readProjectWithStats,
+  readSprintWithStats,
+} from '../services/board-read.service.js';
+import { byOrder, toSprint, toTodo } from '../services/board-views.js';
+import { TODO_STATUSES, type SprintBoardResponse, type SprintListResponse, type Todo, type TodoListResponse, type TodoStatus } from '../types/api.js';
+import { priority, status, todoType } from './schemas.js';
+
+const statusRank = Object.fromEntries(TODO_STATUSES.map((s, i) => [s, i])) as Record<TodoStatus, number>;
+
+const listQuery = z.object({
+  sprintId: z.string().optional(),
+  status: status.optional(),
+  priority: priority.optional(),
+  type: todoType.optional(),
+  search: z.string().trim().max(100).optional(),
+});
+
+/** Mount at /api, behind authentication. */
+export function createBoardReadRouter(storage: Storage) {
+  const router = Router();
+
+  router.get('/projects', trackHandler(async (req, res) => {
+    const ownerId = currentUser(req).id;
+    const projects = await storage.read(async (tx) => {
+      const owned = await tx.listOwnedProjects(ownerId);
+      const views = [];
+      for (const project of owned) views.push(await readProjectWithStats(tx, project));
+      return views;
+    });
+    res.json({ projects });
+  }));
+
+  router.get('/projects/:projectId', trackHandler(async (req, res) => {
+    const ownerId = currentUser(req).id;
+    const project = await storage.read(async (tx) =>
+      readProjectWithStats(tx, await readOwnedProject(tx, ownerId, req.params.projectId)));
+    res.json({ project });
+  }));
+
+  router.get('/projects/:projectId/sprints', trackHandler(async (req, res) => {
+    const ownerId = currentUser(req).id;
+    const sprints = await storage.read(async (tx) => {
+      const project = await readOwnedProject(tx, ownerId, req.params.projectId);
+      const rows = await tx.listProjectSprints(project.id);
+      const views = [];
+      for (const sprint of rows) views.push(await readSprintWithStats(tx, sprint));
+      return views;
+    });
+    res.json({ sprints } satisfies SprintListResponse);
+  }));
+
+  router.get('/sprints/:sprintId', trackHandler(async (req, res) => {
+    const ownerId = currentUser(req).id;
+    const sprint = await storage.read(async (tx) =>
+      readSprintWithStats(tx, await readOwnedSprint(tx, ownerId, req.params.sprintId)));
+    res.json({ sprint });
+  }));
+
+  router.get('/sprints/:sprintId/todos', trackHandler(async (req, res) => {
+    const ownerId = currentUser(req).id;
+    const board = await storage.read(async (tx) => {
+      const sprint = await readOwnedSprint(tx, ownerId, req.params.sprintId);
+      const todos = await tx.listOrderedTodos(sprint.projectId, sprint.id);
+      const columns = Object.fromEntries(TODO_STATUSES.map((s) => [s, [] as Todo[]])) as Record<TodoStatus, Todo[]>;
+      for (const todo of todos) columns[todo.status].push(toTodo(todo));
+      return { sprint: toSprint(sprint, todos), columns } satisfies SprintBoardResponse;
+    });
+    res.json(board);
+  }));
+
+  router.get('/projects/:projectId/todos', trackHandler(async (req, res) => {
+    const ownerId = currentUser(req).id;
+    const todos = await storage.read(async (tx) => {
+      const project = await readOwnedProject(tx, ownerId, req.params.projectId);
+      const q = parse(listQuery, req.query);
+      const search = q.search?.toLowerCase();
+      const rows = await tx.listProjectTodos(project.id, q.sprintId === 'backlog' ? null : q.sprintId);
+      return rows
+        .filter((t) => !q.status || t.status === q.status)
+        .filter((t) => !q.priority || t.priority === q.priority)
+        .filter((t) => !q.type || t.type === q.type)
+        .filter((t) => !search ||
+          [t.key, t.title, t.description, ...t.labels].some((field) => field.toLowerCase().includes(search)))
+        .sort((a, b) =>
+          a.sprintId === b.sprintId
+            ? (a.sprintId === null ? 0 : statusRank[a.status] - statusRank[b.status]) || byOrder(a, b)
+            : (a.sprintId ?? '').localeCompare(b.sprintId ?? ''))
+        .map(toTodo);
+    });
+    res.json({ todos } satisfies TodoListResponse);
+  }));
+
+  router.get('/todos/:todoId', trackHandler(async (req, res) => {
+    const ownerId = currentUser(req).id;
+    const todo = await storage.read(async (tx) => toTodo(await readOwnedTodo(tx, ownerId, req.params.todoId)));
+    res.json({ todo });
+  }));
+
+  return router;
+}

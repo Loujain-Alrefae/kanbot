@@ -1,0 +1,168 @@
+import { lstat, readdir, realpath } from 'node:fs/promises';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import type { Pool } from 'pg';
+import { createApp } from './app.js';
+import { env } from './config/env.js';
+import { openJsonStorage } from './db/json-storage.js';
+import { readRuntimePostgresConfig, readStorageMode, testDatabaseName } from './db/postgres/config.js';
+import { createPostgresPool } from './db/postgres/pool.js';
+import { createPostgresReader, createPostgresStorage } from './db/postgres/reader.js';
+import { verifyLocalCutoverApplicationReadiness, verifyLocalFinalReadiness, verifyPostgresReadiness, verifyRealRehearsalReadiness } from './db/postgres/readiness.js';
+import { readRealRehearsalConfig, realRehearsal } from './db/postgres/real-rehearsal.js';
+import { localFinal, readLocalFinalConfig } from './db/postgres/local-final.js';
+import { assertLocalCutoverConfig } from './db/postgres/local-cutover.js';
+import type { PostgresConfig } from './db/postgres/config.js';
+import { isOwnedPostgresTestSchema, type PostgresTestSchema } from './db/postgres/test-database.js';
+import { StorageError, type Storage } from './db/storage.js';
+import type { ApplicationResources } from './http-lifecycle.js';
+import { createRequireAuth } from './middleware/auth.js';
+import { createAiRouter } from './routes/ai.routes.js';
+import { createAuthRouter } from './routes/auth.routes.js';
+import { createBoardReadRouter } from './routes/board-read.routes.js';
+import { createProjectsRouter } from './routes/projects.routes.js';
+import { createSprintsRouter } from './routes/sprints.routes.js';
+import { createTodosRouter } from './routes/todos.routes.js';
+
+const serverDirectory = fileURLToPath(new URL('../', import.meta.url));
+const projectDirectory = dirname(resolve(serverDirectory));
+const protectedDirectories = [join(serverDirectory, 'data'), join(dirname(projectDirectory), 'kanbot-backups')];
+
+function missing(error: unknown) {
+  return error instanceof Error && 'code' in error && error.code === 'ENOENT';
+}
+
+function inside(directory: string, location: string) {
+  const difference = relative(directory, location);
+  return !isAbsolute(difference) && difference !== '..' && !difference.startsWith(`..${sep}`);
+}
+
+function unsafeTarget() {
+  return Object.assign(new Error('Choose an isolated JSON target outside the Kanbot data and backup directories.'), {
+    code: 'STORAGE_TARGET_NOT_ISOLATED',
+  });
+}
+
+async function verifyTarget(file: string) {
+  const requested = resolve(file);
+  const directory = await realpath(dirname(requested)).catch((error: unknown) => {
+    if (missing(error)) throw new StorageError('JSON_TARGET_MISSING', 'The JSON storage target does not exist.');
+    throw error;
+  });
+  const target = join(directory, basename(requested));
+  for (const protectedDirectory of protectedDirectories) {
+    const canonical = await realpath(protectedDirectory).catch((error: unknown) => {
+      if (missing(error)) return protectedDirectory;
+      throw error;
+    });
+    if (inside(protectedDirectory, requested) || inside(canonical, target)) throw unsafeTarget();
+  }
+  const info = await lstat(target).catch((error: unknown) => {
+    if (missing(error)) return undefined;
+    throw error;
+  });
+  if (info && (!info.isFile() || info.nlink !== 1)) throw unsafeTarget();
+
+  const legacyCandidate = `${basename(target)}.tmp`.toLowerCase();
+  if ((await readdir(directory)).some((name) => name.toLowerCase() === legacyCandidate)) {
+    throw new StorageError('JSON_RECOVERY_REQUIRED', 'Legacy JSON recovery evidence requires manual reconciliation.');
+  }
+  return target;
+}
+
+interface ApplicationConfig {
+  dataFile?: string;
+  listen?: ApplicationResources['listen'];
+  storage?: string;
+  postgresTest?: PostgresTestSchema;
+  observeTestPool?: (pool: Pool) => void;
+}
+
+async function openPostgres(target: PostgresTestSchema | undefined, observe?: (pool: Pool) => void) {
+  if (target && (env.NODE_ENV !== 'test' || !isOwnedPostgresTestSchema(target))) {
+    throw new Error('An isolated PostgreSQL test target is required.');
+  }
+  if (env.NODE_ENV === 'test' && !target) {
+    throw new Error('PostgreSQL test startup requires an owned test schema.');
+  }
+  const { schema, database, pool, localCutover } = target
+    ? { schema: target.name, database: testDatabaseName, pool: target.openApplicationPool(), localCutover: false }
+    : (() => {
+      const { connection, schema } = readRuntimePostgresConfig(env.DATABASE_URL, env.POSTGRES_SCHEMA);
+      const localCutover = connection.database === localFinal.database;
+      if (localCutover) assertLocalCutoverConfig(connection, schema);
+      return { schema, database: connection.database, pool: createPostgresPool(connection), localCutover };
+    })();
+  try {
+    if (target) observe?.(pool);
+    if (localCutover) await verifyLocalCutoverApplicationReadiness(pool);
+    else await verifyPostgresReadiness(pool, schema, database);
+    return { storage: createPostgresStorage(pool, schema), localCutover };
+  } catch (error) {
+    const startup = error instanceof Error && 'code' in error && typeof error.code === 'string' &&
+      error.code.startsWith('POSTGRES_') ? error :
+      Object.assign(new Error('PostgreSQL connection or readiness check failed.'), { code: 'POSTGRES_STARTUP_FAILED' });
+    try { await pool.end(); }
+    catch { throw new AggregateError([startup, new Error('PostgreSQL pool cleanup failed.')], 'PostgreSQL startup and cleanup failed.'); }
+    throw startup;
+  }
+}
+
+/** The lifecycle owns the returned storage as soon as preparation succeeds. */
+export async function prepareApplication(
+  { dataFile, listen = { port: env.PORT }, storage: selection = env.STORAGE, postgresTest, observeTestPool }: ApplicationConfig = {},
+  openStorage: (file: string) => Promise<Storage> = openJsonStorage,
+): Promise<ApplicationResources> {
+  const mode = readStorageMode(selection);
+  if (mode === 'postgres') {
+    const { storage, localCutover } = await openPostgres(postgresTest, observeTestPool);
+    return applicationResources(storage, localCutover ? { ...listen, host: localFinal.host } : listen);
+  }
+  if (dataFile === undefined && env.NODE_ENV === 'test' && !process.env.DATA_FILE?.trim()) throw unsafeTarget();
+  const storage = await openStorage(await verifyTarget(dataFile ?? env.DATA_FILE));
+  return applicationResources(storage, listen);
+}
+
+/** Separate entry point for the approved loopback rehearsals. Never selected by STORAGE. */
+export async function prepareRealRehearsalApplication(readerUrl: string): Promise<ApplicationResources> {
+  return prepareMigrationReader(readRealRehearsalConfig(readerUrl, 'reader'), realRehearsal, verifyRealRehearsalReadiness);
+}
+
+export async function prepareLocalFinalReadApplication(readerUrl: string): Promise<ApplicationResources> {
+  return prepareMigrationReader(readLocalFinalConfig(readerUrl, 'reader'), localFinal, verifyLocalFinalReadiness);
+}
+
+async function prepareMigrationReader(connection: PostgresConfig, { schema, host }: { schema: string; host: string },
+  verify: (pool: Pool) => Promise<void>): Promise<ApplicationResources> {
+  if (env.NODE_ENV !== 'test' || env.aiEnabled) throw new Error('The rehearsal application requires test mode with the local mock AI.');
+  const pool = createPostgresPool(connection);
+  try {
+    await verify(pool);
+    const rehearsalReader = createPostgresReader(pool, schema);
+    const storage: Storage = {
+      read: rehearsalReader.read,
+      close: rehearsalReader.close,
+      async write() { throw new Error('Rehearsal storage is read-only.'); },
+    };
+    return applicationResources(storage, { host, port: 0 });
+  } catch (error) {
+    try { await pool.end(); } catch { /* Do not expose connection details. */ }
+    throw new Error('The rehearsal application reader failed its readiness checks.');
+  }
+}
+
+function applicationResources(storage: Storage, listen: ApplicationResources['listen']): ApplicationResources {
+  return {
+    listen,
+    close: () => storage.close(),
+    createApp: () => createApp({
+      requireAuth: createRequireAuth(storage),
+      auth: createAuthRouter(storage),
+      board: createBoardReadRouter(storage),
+      projects: createProjectsRouter(storage),
+      sprints: createSprintsRouter(storage),
+      todos: createTodosRouter(storage),
+      ai: createAiRouter(storage),
+    }),
+  };
+}
