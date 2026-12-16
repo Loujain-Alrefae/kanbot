@@ -3,7 +3,8 @@ import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Pool, PoolClient } from 'pg';
-import { inPostgresTransaction, withPostgresClient } from './pool.js';
+import { createPostgresPool, inPostgresTransaction, withPostgresClient } from './pool.js';
+import { assertNeonStagingIdentity, neonStagingRoles, neonStagingSchemaMarker, readNeonStagingTarget } from './neon-staging.js';
 import { assertRealRehearsalIdentity, realRehearsal } from './real-rehearsal.js';
 import { assertLocalFinalIdentity, localFinal } from './local-final.js';
 import type { PostgresTestSchema } from './test-database.js';
@@ -61,6 +62,50 @@ export async function provisionRealRehearsalSchema(pool: Pool): Promise<number[]
 export async function provisionLocalFinalSchema(pool: Pool): Promise<number[]> {
   return provisionMigrationSchema(pool, localFinal.schema, localFinal.marker,
     (client) => assertLocalFinalIdentity(client, 'import'));
+}
+
+export async function provisionNeonStagingSchema() {
+  const target = readNeonStagingTarget('migrator');
+  const migrations = await readMigrations();
+  const pool = createPostgresPool(target.connection);
+  const name = `"${target.schema}"`;
+  const key = 'kanbot:p1:neon-staging:' + target.schema;
+  const { app, reader, migrator } = neonStagingRoles;
+  try {
+    return await withPostgresClient(pool, async (client) => {
+      await assertNeonStagingIdentity(client, target);
+      const { rows } = await client.query<{ locked: boolean }>(
+        'SELECT pg_try_advisory_lock(hashtextextended($1, 0)) AS locked', [key]);
+      if (!rows[0]?.locked) throw new Error('NEON_STAGING_IN_USE');
+      try {
+        return await inPostgresTransaction(client, async () => {
+          await assertNeonStagingIdentity(client, target);
+          const existing = (await client.query<{ owner: string; marker: string }>(
+            "SELECT pg_get_userbyid(nspowner) AS owner, obj_description(oid, 'pg_namespace') AS marker FROM pg_namespace WHERE nspname=$1",
+            [target.schema])).rows[0];
+          if (existing) {
+            if (existing.owner !== migrator || existing.marker !== neonStagingSchemaMarker) throw new Error('NEON_STAGING_SCHEMA_EXISTS');
+            for (const table of ['users', 'projects', 'sprints', 'todos']) {
+              if ((await client.query(`SELECT 1 FROM ${name}.${table} LIMIT 1`)).rowCount) throw new Error('NEON_STAGING_SCHEMA_NOT_EMPTY');
+            }
+          } else {
+            await client.query(`CREATE SCHEMA ${name}`);
+            await client.query(`COMMENT ON SCHEMA ${name} IS '${neonStagingSchemaMarker}'`);
+          }
+          const applied = await applyMigrations(client, target.schema, migrations);
+          await client.query(`REVOKE ALL ON SCHEMA ${name} FROM PUBLIC`);
+          await client.query(`GRANT USAGE ON SCHEMA ${name} TO "${app}", "${reader}"`);
+          await client.query(`GRANT SELECT ON ${name}.schema_migrations, ${name}.users, ${name}.projects, ${name}.sprints, ${name}.todos TO "${app}", "${reader}"`);
+          await client.query(`GRANT INSERT ON ${name}.users TO "${app}"`);
+          await client.query(`GRANT INSERT, UPDATE, DELETE ON ${name}.projects, ${name}.sprints, ${name}.todos TO "${app}"`);
+          await client.query(`GRANT SELECT ON ${name}.projects_insertion_ordinal_seq, ${name}.sprints_insertion_ordinal_seq, ${name}.todos_insertion_ordinal_seq TO "${reader}"`);
+          return applied;
+        });
+      } finally {
+        await client.query('SELECT pg_advisory_unlock(hashtextextended($1, 0))', [key]).catch(() => {});
+      }
+    });
+  } finally { await pool.end(); }
 }
 
 async function provisionMigrationSchema(pool: Pool, schema: string, marker: string, assertIdentity: (client: PoolClient) => Promise<void>) {

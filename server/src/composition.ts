@@ -6,12 +6,13 @@ import { createApp } from './app.js';
 import { env } from './config/env.js';
 import { openJsonStorage } from './db/json-storage.js';
 import { readRuntimePostgresConfig, readStorageMode, testDatabaseName } from './db/postgres/config.js';
-import { createPostgresPool } from './db/postgres/pool.js';
+import { createPostgresPool, withPostgresClient } from './db/postgres/pool.js';
 import { createPostgresReader, createPostgresStorage } from './db/postgres/reader.js';
 import { verifyLocalCutoverApplicationReadiness, verifyLocalFinalReadiness, verifyPostgresReadiness, verifyRealRehearsalReadiness } from './db/postgres/readiness.js';
 import { readRealRehearsalConfig, realRehearsal } from './db/postgres/real-rehearsal.js';
 import { localFinal, readLocalFinalConfig } from './db/postgres/local-final.js';
 import { assertLocalCutoverConfig } from './db/postgres/local-cutover.js';
+import { assertNeonStagingGrants, assertNeonStagingIdentity, readNeonStagingTarget } from './db/postgres/neon-staging.js';
 import type { PostgresConfig } from './db/postgres/config.js';
 import { isOwnedPostgresTestSchema, type PostgresTestSchema } from './db/postgres/test-database.js';
 import { StorageError, type Storage } from './db/storage.js';
@@ -130,6 +131,23 @@ export async function prepareRealRehearsalApplication(readerUrl: string): Promis
 
 export async function prepareLocalFinalReadApplication(readerUrl: string): Promise<ApplicationResources> {
   return prepareMigrationReader(readLocalFinalConfig(readerUrl, 'reader'), localFinal, verifyLocalFinalReadiness);
+}
+
+export async function prepareNeonStagingApplication(): Promise<ApplicationResources> {
+  if (env.NODE_ENV !== 'test' || env.aiEnabled) throw new Error('NEON_STAGING_MOCK_AI_REQUIRED');
+  const target = readNeonStagingTarget('app');
+  const pool = createPostgresPool(target.connection);
+  try {
+    await withPostgresClient(pool, async (client) => {
+      await assertNeonStagingIdentity(client, target);
+      await assertNeonStagingGrants(client, target);
+    });
+    await verifyPostgresReadiness(pool, target.schema, target.connection.database);
+    return applicationResources(createPostgresStorage(pool, target.schema), { host: '127.0.0.1', port: 0 });
+  } catch (error) {
+    await pool.end();
+    throw error;
+  }
 }
 
 async function prepareMigrationReader(connection: PostgresConfig, { schema, host }: { schema: string; host: string },

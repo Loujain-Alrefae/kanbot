@@ -30,12 +30,11 @@ function notReady(code: string, message: string) {
 }
 
 export async function verifyPostgresReadiness(pool: Pool, schema: string, database: string) {
-  const registrationOnly = schema === localFinal.schema && database === localFinal.database;
-  return verifyReadiness(pool, schema, database, undefined, registrationOnly);
+  return verifyReadiness(pool, schema, database);
 }
 
 export async function verifyLocalCutoverApplicationReadiness(pool: Pool) {
-  return verifyReadiness(pool, localFinal.schema, localFinal.database, undefined, true, assertLocalCutoverReadiness);
+  return verifyReadiness(pool, localFinal.schema, localFinal.database, undefined, assertLocalCutoverReadiness);
 }
 
 export async function verifyRealRehearsalReadiness(pool: Pool) {
@@ -47,7 +46,7 @@ export async function verifyLocalFinalReadiness(pool: Pool) {
 }
 
 async function verifyReadiness(pool: Pool, schema: string, database: string,
-  checkReader?: (client: PoolClient) => Promise<void>, registrationOnly = false,
+  checkReader?: (client: PoolClient) => Promise<void>,
   checkApplication?: (client: PoolClient) => Promise<void>) {
   if (!/^[a-z_][a-z0-9_]{0,62}$/.test(schema)) throw notReady('POSTGRES_SCHEMA_INVALID', 'Invalid PostgreSQL schema.');
   const expected = migrationManifest(await readMigrations());
@@ -81,9 +80,9 @@ async function verifyReadiness(pool: Pool, schema: string, database: string,
         AND a.attnum > 0 AND NOT a.attisdropped AND t.typnamespace = 'pg_catalog'::regnamespace
         AND has_table_privilege(c.oid, 'SELECT')
         AND ($2::boolean OR c.relname = 'schema_migrations' OR (has_table_privilege(c.oid,'INSERT')
-          AND (($3::boolean AND c.relname = 'users') OR
+          AND ((c.relname = 'users') OR
                (has_table_privilege(c.oid,'UPDATE') AND has_table_privilege(c.oid,'DELETE')))))`,
-      [schema, Boolean(checkReader), registrationOnly]);
+      [schema, Boolean(checkReader)]);
     const actualColumns = new Set(rows.map(({ table_name, column_name, data_type, required, identity }) =>
       `${table_name}.${column_name}:${data_type}${identity === 'd' ? '!' : required ? '' : '?'}`));
     const expectedColumns = Object.entries(tables).flatMap(([table, columns]) =>

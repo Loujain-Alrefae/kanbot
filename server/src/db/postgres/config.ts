@@ -5,6 +5,7 @@ export const testDatabaseMarker = 'kanbot:b31:disposable-test:v1';
 export const testDatabaseRole = 'kanbot_b31_runner';
 const testHost = '127.0.0.1';
 const testPort = 5432;
+export const maxPostgresConnectionTimeoutMillis = 30_000;
 
 export interface PostgresConfig {
   readonly host: string;
@@ -13,6 +14,8 @@ export interface PostgresConfig {
   readonly user: string;
   readonly password: string;
   readonly ssl?: boolean;
+  readonly requireChannelBinding?: boolean;
+  readonly connectionTimeoutMillis?: number;
 }
 
 export function readStorageMode(raw = 'json'): 'json' | 'postgres' {
@@ -23,7 +26,7 @@ export function readStorageMode(raw = 'json'): 'json' | 'postgres' {
 
 export function readRuntimePostgresConfig(raw: string | undefined, schema: string) {
   try {
-    if (!raw || /[?#\u0000-\u0020\u007f]/.test(raw)) throw new Error();
+    if (!raw || /[#\u0000-\u0020\u007f]/.test(raw)) throw new Error();
     const url = new URL(raw);
     const host = url.hostname.replace(/^\[|\]$/g, '');
     const database = decodeURIComponent(url.pathname.slice(1));
@@ -34,8 +37,18 @@ export function readRuntimePostgresConfig(raw: string | undefined, schema: strin
         !database || database === testDatabaseName || database === realRehearsal.database || /[/\\\u0000]/.test(database) ||
         /[\u0000]/.test(user + password) || port < 1 ||
         !/^[a-z_][a-z0-9_]{0,62}$/.test(schema) || /^(pg_|information_schema$|kanbot_b31_)/.test(schema)) throw new Error();
-    const ssl = !['127.0.0.1', '::1', 'localhost'].includes(host);
-    return { connection: { host, port, database, user, password, ssl } satisfies PostgresConfig, schema };
+    const options = new Map<string, string>();
+    for (const [key, value] of url.searchParams) {
+      if (options.has(key) || !(
+        (key === 'sslmode' && (value === 'require' || value === 'verify-full')) ||
+        (key === 'channel_binding' && value === 'require')
+      )) throw new Error();
+      options.set(key, value);
+    }
+    const requireChannelBinding = options.has('channel_binding');
+    const ssl = !['127.0.0.1', '::1', 'localhost'].includes(host) || options.has('sslmode');
+    if (requireChannelBinding && !ssl) throw new Error();
+    return { connection: { host, port, database, user, password, ssl, requireChannelBinding } satisfies PostgresConfig, schema };
   } catch {
     throw Object.assign(new Error('PostgreSQL requires an explicit DATABASE_URL and a valid POSTGRES_SCHEMA.'), {
       code: 'INVALID_POSTGRES_CONFIGURATION',
