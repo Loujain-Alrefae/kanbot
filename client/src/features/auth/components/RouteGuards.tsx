@@ -7,9 +7,10 @@ import { useAuthStore } from "@/store/auth.store"
 export function ProtectedRoute() {
     const token = useAuthStore((s) => s.token)
     const location = useLocation()
+    const signedOut = useAuthStore((s) => s.signedOut)
 
     if (!token) {
-        return <Navigate to={authLink("/login", location.pathname + location.search)} replace />
+        return <Navigate to={signedOut ? "/login" : authLink("/login", location.pathname + location.search)} replace />
     }
     return <Outlet />
 }

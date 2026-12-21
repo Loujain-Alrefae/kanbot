@@ -139,11 +139,13 @@ try {
     assert.equal(await page.evaluate("JSON.stringify({...localStorage,...sessionStorage}).includes(" + quoted(password) + ")"), false)
     assert.ok(await page.session())
     await page.width(1440)
-    await page.clickAria("Log out")
+    await page.clickAria("Account menu")
+    await page.click("Log out")
     await page.text("Welcome back")
     await login(page, address, password)
     await page.text("New project")
-    await page.clickAria("Log out")
+    await page.clickAria("Account menu")
+    await page.click("Log out")
     await page.text("Welcome back")
 
     await start(page, "refresh@example.test")
@@ -156,7 +158,8 @@ try {
     await page.text("Verify your email")
     await enterCode(page, await codeFrom(fixture, "refresh@example.test"), "Verify & create account")
     await page.text("New project")
-    await page.clickAria("Log out")
+    await page.clickAria("Account menu")
+    await page.click("Log out")
     await page.text("Welcome back")
 
     await start(page, "interrupted@example.test")
@@ -177,7 +180,8 @@ try {
     assert.equal(await page.session(), null)
     await page.click("Log in")
     await login(page, ambiguous, password)
-    await page.clickAria("Log out")
+    await page.clickAria("Account menu")
+    await page.click("Log out")
     await page.text("Welcome back")
 
     await page.navigate("/login?redirect=%2F%2Fexample.invalid")
@@ -200,7 +204,9 @@ try {
     await page.text("Fixture project")
     assert.equal(await page.evaluate("document.body.innerText.includes('Verify email')"), false)
 
-    await page.clickAria("Log out")
+    await page.clickAria("Account menu")
+
+    await page.click("Log out")
     await page.text("Welcome back")
     await page.navigate("/register")
     await openForm(page, "rate-limit@example.test")

@@ -5,18 +5,16 @@ import {
   FolderKanban,
   Layers,
   ListTodo,
-  LogOut,
   PanelLeftClose,
   PanelLeftOpen,
   type LucideIcon,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { useLogout } from "@/features/auth/hooks/useLogout"
-import { useAuthStore } from "@/store/auth.store"
 import { useSidebarStore } from "@/store/sidebar.store"
 import { cn } from "@/lib/utils"
 import icon from "@/assets/kanbot-icon.svg"
 import { ProjectSwitcher } from "./ProjectSwitcher"
+import { AccountMenu } from "./AccountMenu"
 
 interface NavItemProps {
   to: string
@@ -65,16 +63,7 @@ export function Sidebar({ collapsed = false, showToggle = false, onNavigate }: S
   const match = useMatch("/projects/:projectId/*")
   const projectId = match?.params.projectId
 
-  const user = useAuthStore((s) => s.user)
-  const logout = useLogout()
   const toggleSidebar = useSidebarStore((s) => s.toggle)
-
-  const initials = (user?.name ?? "?")
-    .split(" ")
-    .map((w) => w[0])
-    .slice(0, 2)
-    .join("")
-    .toUpperCase()
 
   const toggleLabel = collapsed ? "Expand sidebar" : "Collapse sidebar"
   const ToggleIcon = collapsed ? PanelLeftOpen : PanelLeftClose
@@ -130,37 +119,8 @@ export function Sidebar({ collapsed = false, showToggle = false, onNavigate }: S
         <NavItem to="/projects" icon={FolderKanban} label="Projects" collapsed={collapsed} onNavigate={onNavigate} />
       </nav>
 
-            {/* Footer: collapsed = only the user avatar; expanded = user info + theme and log out icons */}
       <div className="mt-3 border-t border-sidebar-border pt-3">
-        <div className={cn("flex items-center", collapsed ? "justify-center" : "gap-2")}>
-          <div
-            role={collapsed ? "img" : undefined}
-            aria-label={collapsed ? (user?.name ?? "Account") : undefined}
-            aria-hidden={collapsed ? undefined : true}
-            title={collapsed ? [user?.name, user?.email].filter(Boolean).join(" · ") : undefined}
-            className="flex size-10 shrink-0 items-center justify-center rounded-full bg-primary/15 text-xs font-semibold text-primary"
-          >
-            {initials}
-          </div>
-
-          {!collapsed && (
-            <>
-              <div className="min-w-0 flex-1 leading-tight">
-                <p className="truncate text-sm font-medium" title={user?.name}>
-                  {user?.name}
-                </p>
-                <p className="truncate text-xs text-muted-foreground" title={user?.email}>
-                  {user?.email}
-                </p>
-              </div>
-              <div className="flex shrink-0 items-center gap-0.5">
-                <Button variant="ghost" size="icon" className="size-8" onClick={logout} aria-label="Log out" title="Log out">
-                  <LogOut className="size-5" aria-hidden="true" />
-                </Button>
-              </div>
-            </>
-          )}
-        </div>
+        <AccountMenu collapsed={collapsed} onNavigate={onNavigate} />
       </div>
     </div>
   )

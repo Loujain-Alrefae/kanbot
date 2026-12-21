@@ -1,10 +1,12 @@
-import { Link, useSearchParams } from "react-router"
+import { Link, useLocation, useSearchParams } from "react-router"
 import { AuthLayout } from "../components/AuthLayout"
 import { authLink } from "../lib/destination"
+import { AuthFeedback } from "../components/AuthFeedback"
 import { LoginForm } from "../components/LoginForm"
 
 export function LoginPage() {
   const [params] = useSearchParams()
+  const passwordChanged = useLocation().state?.passwordChanged === true
   return (
     <AuthLayout
       title="Welcome back"
@@ -18,6 +20,7 @@ export function LoginPage() {
         </>
       }
     >
+      {passwordChanged && <div className="mb-4"><AuthFeedback status="Password changed. Log in again with your new password." /></div>}
       <LoginForm />
     </AuthLayout>
   )

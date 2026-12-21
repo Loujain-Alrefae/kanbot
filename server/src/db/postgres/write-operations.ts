@@ -26,7 +26,7 @@ function validateSprintHistory(changes: SprintPatch) {
 }
 
 export function createPostgresWriteTx(
-  client: PoolClient, schema: string, scope: WriteScope, perform: Perform, allowWrite: () => void, ownerMembership: boolean,
+  client: PoolClient, schema: string, scope: WriteScope, perform: Perform, allowWrite: () => void, ownerMembership: boolean, userProfile = false,
 ): Omit<WriteTx, keyof ReadTx> {
   const users = `"${schema}".users`;
   const projects = `"${schema}".projects`;
@@ -54,6 +54,11 @@ export function createPostgresWriteTx(
       return operation(capture.value);
     });
   }
+  function account() {
+    if (!userProfile || scope.kind !== 'account') throw new StorageError('WRITE_SCOPE', 'An account write scope is required.');
+    return scope;
+  }
+
   function requireOwner(ownerId: string) {
     if (scope.kind !== 'owner' || scope.ownerId !== ownerId) {
       throw new StorageError('WRITE_SCOPE', 'This operation requires the owner write scope.');
@@ -64,7 +69,7 @@ export function createPostgresWriteTx(
     return result.rows[0]?.user_id;
   }
   async function requireProject(id: string, ownerId?: string) {
-    if (scope.kind === 'registration' || scope.kind === 'email' || scope.projectId !== id) {
+    if (scope.kind === 'registration' || scope.kind === 'email' || scope.kind === 'account' || scope.projectId !== id) {
       throw new StorageError('WRITE_SCOPE', 'This operation requires the matching project write scope.');
     }
     if (verifiedProject && ownerId === undefined) return;
@@ -168,6 +173,19 @@ export function createPostgresWriteTx(
         if (error instanceof StorageError) throw error;
         throw new StorageError('INVALID_RELATION', 'Email verification state could not be saved.');
       }
+    }),
+    updateUserProfile: (changes) => write(changes, async (value) => {
+      const { userId, sessionVersion } = account();
+      return (await mutate(`UPDATE ${users} SET name=COALESCE($3,name),
+        job_title=CASE WHEN $4::boolean THEN $5 ELSE job_title END,
+        bio=CASE WHEN $6::boolean THEN $7 ELSE bio END WHERE id=$1 AND session_version=$2`,
+      [userId, sessionVersion, value.name ?? null, value.jobTitle !== undefined, value.jobTitle ?? null,
+        value.bio !== undefined, value.bio ?? null])).rowCount === 1;
+    }),
+    rotateUserPassword: (passwordHash) => write(passwordHash, async (hash) => {
+      const { userId, sessionVersion } = account();
+      return (await mutate(`UPDATE ${users} SET password_hash=$3, session_version=session_version+1
+        WHERE id=$1 AND session_version=$2`, [userId, sessionVersion, hash])).rowCount === 1;
     }),
     insertUser: (user) => write(user, async (user) => {
       if (scope.kind !== 'registration' || scope.email !== user.email) {

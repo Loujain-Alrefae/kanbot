@@ -9,9 +9,11 @@ export type Snapshot<T> = T extends object ? { readonly [K in keyof T]: Snapshot
 export type WriteScope =
   | { readonly kind: 'registration'; readonly email: string; readonly emailVerification?: true; readonly emailRegistration?: true }
   | { readonly kind: 'email'; readonly userId?: string }
+  | { readonly kind: 'account'; readonly userId: string; readonly sessionVersion: number }
   | { readonly kind: 'owner'; readonly ownerId: string; readonly projectId?: string }
   | { readonly kind: 'project'; readonly ownerId: string; readonly projectId: string };
 
+export type UserProfilePatch = Partial<Pick<UserRecord, 'name' | 'jobTitle' | 'bio'>>;
 export type ProjectPatch = Partial<Pick<ProjectRecord,
   'name' | 'key' | 'description' | 'nextTodoNumber' | 'nextSprintNumber' | 'updatedAt'>>;
 export type SprintPatch = Partial<Omit<SprintRecord, 'id' | 'projectId' | 'createdAt'>>;
@@ -67,6 +69,8 @@ export interface WriteTx extends ReadTx {
   saveRegistration(row: RegistrationChallengeRow): Promise<void>;
   saveEmailVerification(row: EmailVerificationRow): Promise<void>;
   insertUser(user: UserRecord): Promise<void>;
+  updateUserProfile(changes: UserProfilePatch): Promise<boolean>;
+  rotateUserPassword(passwordHash: string): Promise<boolean>;
   insertProject(project: ProjectRecord): Promise<void>;
   updateProject(id: string, changes: ProjectPatch): Promise<boolean>;
   deleteProject(id: string): Promise<boolean>;

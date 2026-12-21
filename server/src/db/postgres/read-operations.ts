@@ -19,7 +19,8 @@ const sprintColumns = `s.id, s.project_id, s.name, s.goal, s.status, s.start_dat
     s.completed_stats, s.summary, s.created_at, s.updated_at`;
 const ownedProject = `(SELECT row_to_json(selected) FROM (SELECT ${projectColumns}) AS selected) AS owned_project`;
 
-export function createPostgresReadTx(client: PoolClient, schema: string, perform: Perform, ownerMembership: boolean): ReadTx {
+export function createPostgresReadTx(client: PoolClient, schema: string, perform: Perform, ownerMembership: boolean, userProfile = false): ReadTx {
+  const userColumns = 'id, name, email, password_hash, created_at' + (userProfile ? ', job_title, bio, session_version' : '');
   const users = `"${schema}".users`;
   const projects = `"${schema}".projects`;
   const sprints = `"${schema}".sprints`;
@@ -119,9 +120,9 @@ export function createPostgresReadTx(client: PoolClient, schema: string, perform
         delivery_status IN ('pending', 'sending') AND coalesce(lease_until, next_attempt_at) <= $1)
       ORDER BY least(expires_at, coalesce(lease_until, next_attempt_at)), user_id LIMIT 1`,
       [String(now)], (row) => parseEmailVerification(row.state)),
-    findUserById: (id) => one(`SELECT id, name, email, password_hash, created_at FROM ${users} WHERE id = $1`,
+    findUserById: (id) => one(`SELECT ${userColumns} FROM ${users} WHERE id = $1`,
       [id], (row) => userRow.parse(row)),
-    findUserByEmail: (email) => one(`SELECT id, name, email, password_hash, created_at FROM ${users} WHERE email = $1`,
+    findUserByEmail: (email) => one(`SELECT ${userColumns} FROM ${users} WHERE email = $1`,
       [email], (row) => userRow.parse(row)),
     findOwnedProject: (ownerId, id) => one(`SELECT ${projectColumns} FROM ${projects} p WHERE p.user_id = $1 AND p.id = $2`,
       [ownerId, id], (row) => projectRow.parse(row)),

@@ -7,10 +7,11 @@ interface AuthState {
     user: User | null;
     sessionVersion: number;
     returnTo: string | null;
+    signedOut: boolean;
 
     setSession: (token: string, user: User, returnTo?: string) => void;
     setUser: (user: User) => void;
-    clearSession: () => void;
+    clearSession: (explicit?: boolean) => void;
 }
 
 export const useAuthStore = create<AuthState>()(
@@ -20,9 +21,10 @@ export const useAuthStore = create<AuthState>()(
         user: null,
         sessionVersion: 0,
         returnTo: null,
-        setSession: (token, user, returnTo) => set((state) => ({ token, user, returnTo: returnTo ?? null, sessionVersion: state.sessionVersion + 1 })),
+        signedOut: false,
+        setSession: (token, user, returnTo) => set((state) => ({ token, user, signedOut: false, returnTo: returnTo ?? null, sessionVersion: state.sessionVersion + 1 })),
         setUser: (user) => set({ user }),
-        clearSession: () => set((state) => ({ token: null, user: null, returnTo: null, sessionVersion: state.sessionVersion + 1 })),
+        clearSession: (explicit = false) => set((state) => ({ token: null, signedOut: explicit, user: null, returnTo: null, sessionVersion: state.sessionVersion + 1 })),
     }),
     {
         name: "kanbot-auth",
@@ -30,7 +32,7 @@ export const useAuthStore = create<AuthState>()(
             const value = (saved as { token?: unknown } | undefined)?.token
             const token = typeof value === "string" ? value : null
             return token === current.token ? current : {
-                ...current, token, user: null, returnTo: null, sessionVersion: current.sessionVersion + 1,
+                ...current, token, user: null, returnTo: null, signedOut: token === null, sessionVersion: current.sessionVersion + 1,
             }
         },
         storage: createJSONStorage(() => localStorage),

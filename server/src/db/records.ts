@@ -15,6 +15,9 @@ import type {
 // ── Records (internal shapes — convert with serializers before sending) ──
 
 export interface UserRecord {
+    jobTitle?: string | null;
+    bio?: string | null;
+    sessionVersion?: number;
     id: string;
     name: string;
     email: string;

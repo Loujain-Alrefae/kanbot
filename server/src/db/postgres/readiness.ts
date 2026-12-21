@@ -1,3 +1,4 @@
+import { userProfileUpdateColumns } from './user-profile-grants.js';
 import type { Pool, PoolClient } from 'pg';
 import { deliveryUpdateColumns } from './invitation-delivery-grants.js';
 import { registrationContextColumns, registrationOtpColumns, registrationUpdateColumns } from './registration-grants.js';
@@ -70,8 +71,8 @@ export async function verifyProjectTeamsReadiness(pool: Pool, schema: string, da
   return verifyReadiness(pool, schema, database, undefined, undefined, 5);
 }
 
-export async function verifyEmailOtpReadiness(pool: Pool, schema: string, database: string) {
-  return verifyReadiness(pool, schema, database, undefined, undefined, 7);
+export async function verifyEmailOtpReadiness(pool: Pool, schema: string, database: string, userProfile = false) {
+  return verifyReadiness(pool, schema, database, undefined, undefined, userProfile ? 8 : 7);
 }
 
 export async function verifyRegistrationReadiness(pool: Pool, schema: string, database: string) {
@@ -110,7 +111,7 @@ export async function verifyLocalFinalReadiness(pool: Pool) {
 
 async function verifyReadiness(pool: Pool, schema: string, database: string,
   checkReader?: (client: PoolClient) => Promise<void>,
-  checkApplication?: (client: PoolClient) => Promise<void>, version: 1 | 2 | 3 | 4 | 5 | 6 | 7 = 1) {
+  checkApplication?: (client: PoolClient) => Promise<void>, version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 = 1) {
   if (!/^[a-z_][a-z0-9_]{0,62}$/.test(schema)) throw notReady('POSTGRES_SCHEMA_INVALID', 'Invalid PostgreSQL schema.');
   const expected = migrationManifest(await (version >= 3 ? (await readMigrations()).slice(0, version) :
     version === 2 ? readProjectMembersMigrations() : readInitialMigration()));
@@ -119,7 +120,8 @@ async function verifyReadiness(pool: Pool, schema: string, database: string,
       (version >= 4 && expected[3]?.filename !== '004_secure_registration.sql') ||
       (version >= 5 && expected[4]?.filename !== '005_project_invitation_delivery.sql') ||
       (version >= 6 && expected[5]?.filename !== '006_email_otp.sql') ||
-      (version === 7 && expected[6]?.filename !== '007_registration_context.sql')) {
+      (version >= 7 && expected[6]?.filename !== '007_registration_context.sql') ||
+      (version === 8 && expected[7]?.filename !== '008_user_profile.sql')) {
     throw notReady('POSTGRES_MIGRATION_HISTORY', 'PostgreSQL application migration profile is incompatible.');
   }
   await withPostgresClient(pool, (client) => inPostgresTransaction(client, async () => {
@@ -157,9 +159,9 @@ async function verifyReadiness(pool: Pool, schema: string, database: string,
       [schema, Boolean(checkReader)]);
     const actualColumns = new Set(rows.map(({ table_name, column_name, data_type, required, identity, generated }) =>
       `${table_name}.${column_name}:${data_type}${identity === 'd' ? '!' : generated === 's' ? '~' : required ? '' : '?'}`));
-    const expectedTables = { ...tables, ...(version >= 2 && memberTables),
+    const expectedTables = { ...tables, ...(version === 8 && { users: tables.users + ' job_title:text? bio:text? session_version:int4' }), ...(version >= 2 && memberTables),
       ...(version >= 3 && { email_verifications: verificationColumns + (version >= 6 ? ' otp_failures:int4? otp_sends:int4? otp_requested_at:int8?' : '') }),
-      ...(version >= 4 && { registration_challenges: registrationColumns + (version >= 6 ? ' otp_failures:int4?' : '') + (version === 7 ? ' recovery_failed:bool?' : '') }),
+      ...(version >= 4 && { registration_challenges: registrationColumns + (version >= 6 ? ' otp_failures:int4?' : '') + (version >= 7 ? ' recovery_failed:bool?' : '') }),
       ...(version >= 5 && { project_invitation_deliveries: deliveryColumns }) };
     const expectedColumns = Object.entries(expectedTables).flatMap(([table, columns]) =>
       columns.split(' ').map((column) => `${table}.${column.includes(':') ? column : column.replace(/(\?)?$/, ':text$1')}`));
@@ -211,19 +213,28 @@ async function verifyReadiness(pool: Pool, schema: string, database: string,
            AND pg_get_expr(i.indpred, i.indrelid) = '(status = ''pending''::text)'))`, [schema, Boolean(checkApplication)]);
     const objectNames = new Set(objects.map(({ name }) => name));
     const otpObjects = ['registration_challenges_otp_failures_check', 'email_verifications_otp_failures_check', 'email_verifications_otp_state_check'];
-    const expectedObjects = [...requiredObjects, ...(version === 7 ? ['registration_challenges_recovery_budget_check'] : []), ...(version >= 6 ? otpObjects : []), ...(version >= 2 ? memberObjects : []),
+    const expectedObjects = [...requiredObjects, ...(version >= 7 ? ['registration_challenges_recovery_budget_check'] : []),
+      ...(version === 8 ? ['users_job_title_check', 'users_bio_check', 'users_session_version_check'] : []), ...(version >= 6 ? otpObjects : []), ...(version >= 2 ? memberObjects : []),
       ...(version >= 3 ? verificationObjects : []), ...(version >= 4 ? registrationObjects : []), ...(version >= 5 ? deliveryObjects : [])];
     if (expectedColumns.some((column) => !actualColumns.has(column)) || expectedObjects.some((name) => !objectNames.has(name))) {
       throw notReady('POSTGRES_SCHEMA_INCOMPLETE', 'PostgreSQL schema is incomplete or inaccessible.');
     }
     if (version >= 2) await verifyProjectMembersPrivileges(client, schema);
-    if (version >= 3) await verifyEmailPrivileges(client, schema, 'email_verifications', version >= 6 ? verificationOtpColumns : verificationUpdateColumns);
-    if (version >= 4) await verifyEmailPrivileges(client, schema, 'registration_challenges', version === 7 ? registrationContextColumns : version >= 6 ? registrationOtpColumns : registrationUpdateColumns);
-    if (version >= 5) await verifyEmailPrivileges(client, schema, 'project_invitation_deliveries', deliveryUpdateColumns);
+    if (version >= 3) await verifyColumnUpdatePrivileges(client, schema, 'email_verifications', version >= 6 ? verificationOtpColumns : verificationUpdateColumns);
+    if (version >= 4) await verifyColumnUpdatePrivileges(client, schema, 'registration_challenges', version >= 7 ? registrationContextColumns : version >= 6 ? registrationOtpColumns : registrationUpdateColumns);
+    if (version >= 5) await verifyColumnUpdatePrivileges(client, schema, 'project_invitation_deliveries', deliveryUpdateColumns);
+    if (version === 8) {
+      const { rows } = await client.query<{ initial_version: string }>(`
+        SELECT pg_get_expr(d.adbin, d.adrelid) AS initial_version
+        FROM pg_attrdef d JOIN pg_attribute a ON a.attrelid=d.adrelid AND a.attnum=d.adnum
+        WHERE a.attrelid=to_regclass(format('%I.users', $1::text)) AND a.attname='session_version'`, [schema]);
+      if (rows[0]?.initial_version !== '0') throw notReady('POSTGRES_SCHEMA_INCOMPLETE', 'Invalid initial session version.');
+      await verifyColumnUpdatePrivileges(client, schema, 'users', userProfileUpdateColumns);
+    }
   }));
 }
 
-async function verifyEmailPrivileges(client: PoolClient, schema: string, table: string, updateColumns: readonly string[]) {
+async function verifyColumnUpdatePrivileges(client: PoolClient, schema: string, table: string, updateColumns: readonly string[]) {
   const { rows } = await client.query<{ allowed: boolean }>(`
     SELECT has_table_privilege(c.oid, 'SELECT') AND has_table_privilege(c.oid, 'INSERT')
       AND pg_get_userbyid(c.relowner) <> current_user AND NOT has_schema_privilege($1, 'CREATE')
@@ -235,7 +246,7 @@ async function verifyEmailPrivileges(client: PoolClient, schema: string, table: 
       ) AS allowed
     FROM pg_class c WHERE c.oid = to_regclass(format('%I.%I', $1::text, $3::text))
   `, [schema, updateColumns, table]);
-  if (!rows[0]?.allowed) throw notReady('POSTGRES_SCHEMA_PRIVILEGES', 'Unexpected email verification schema privileges.');
+  if (!rows[0]?.allowed) throw notReady('POSTGRES_SCHEMA_PRIVILEGES', 'Unexpected application column privileges.');
 }
 
 async function verifyProjectMembersPrivileges(client: PoolClient, schema: string) {

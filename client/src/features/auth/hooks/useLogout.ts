@@ -5,7 +5,7 @@ export function useLogout() {
     const queryClient = useQueryClient()
     const clearSession = useAuthStore((s) => s.clearSession)
     return () => {
-        clearSession()
+        clearSession(true)
         queryClient.clear()
     }
 }

@@ -1,5 +1,5 @@
 const base = "https://kanbot.invalid"
-const route = /^\/(?:projects(?:\/[^/]+(?:\/(?:backlog|board|members|sprints(?:\/[^/]+)?))?)?|verify-email|invitations\/(?:view|received))\/?$/
+const route = /^\/(?:projects(?:\/[^/]+(?:\/(?:backlog|board|members|sprints(?:\/[^/]+)?))?)?|profile|verify-email|invitations\/(?:view|received))\/?$/
 
 export function safeAuthDestination(value: string | null | undefined) {
     if (!value?.startsWith("/") || value.startsWith("//") || value.includes("\\") || Array.from(value).some((char) => char.charCodeAt(0) <= 32 || char.charCodeAt(0) === 127)) return null

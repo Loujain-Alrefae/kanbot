@@ -15,6 +15,7 @@ interface ApplicationRoutes {
   sprints: Router;
   ai: Router;
   teams?: Router;
+  profile?: Router;
 }
 
 export function createApp(routes: ApplicationRoutes) {
@@ -34,6 +35,7 @@ export function createApp(routes: ApplicationRoutes) {
 
   app.use('/api/auth', routes.auth);
   app.use('/api', routes.requireAuth);
+  if (routes.profile) app.use('/api/me', routes.profile);
   if (routes.teams) app.use('/api', routes.teams);
   app.use('/api/projects', routes.projects);
   app.use('/api', routes.board, routes.todos, routes.sprints, routes.ai);

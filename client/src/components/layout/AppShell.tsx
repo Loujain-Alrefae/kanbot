@@ -1,5 +1,5 @@
 import { useState } from "react"
-import { Outlet } from "react-router"
+import { Outlet, useMatch } from "react-router"
 import { Menu } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet"
@@ -14,6 +14,7 @@ import { ThemeToggle } from "../ThemeToggle"
 export function AppShell() {
     const [mobileOpen, setMobileOpen] = useState(false)
     const collapsed = useSidebarStore((s) => s.collapsed)
+    const profileRoute = useMatch("/profile")
 
     return (
         <div className="flex min-h-dvh">
@@ -46,7 +47,7 @@ export function AppShell() {
                 <ThemeToggle variant="outline" className="size-10" />
                 </div>
                 
-            <EmailVerificationNotice />
+            {!profileRoute && <EmailVerificationNotice />}
             <main className="min-w-0 flex-1">
             <Outlet />
             </main>

@@ -2,6 +2,7 @@ import { useState } from "react"
 import { Link, useSearchParams } from "react-router"
 import { useQueryClient } from "@tanstack/react-query"
 import { ApiError } from "@/api/client"
+import { profileKey } from "@/api/profile"
 import { authApi } from "@/api/auth"
 import { Button } from "@/components/ui/button"
 import { useAuthStore } from "@/store/auth.store"
@@ -53,6 +54,7 @@ function VerificationFlow() {
             return verified
         }, (verified) => {
             cache.setQueryData(emailVerificationKey(version), verified)
+            void cache.invalidateQueries({ queryKey: profileKey(version), exact: true })
             setOtpRevision((value) => value + 1)
         }, (reason) => {
             const failure = authFailure(reason, "verify")

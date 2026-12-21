@@ -343,7 +343,7 @@ test('PostgreSQL secure registration: upgrade, grants, HTTP, concurrent adapters
   const pool = createPostgresPool(db);
   const role = 'kanbot_m2_app';
   const appPool = () => new Pool({ ...db, options: '-c role=' + role + ' -c statement_timeout=15000' });
-  const otpProfile = await readMigrations();
+  const otpProfile = (await readMigrations()).slice(0, 7);
   const migrations = otpProfile.slice(0, 4);
   try {
     await withPostgresTestSchema(pool, db, async (target) => {

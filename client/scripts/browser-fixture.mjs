@@ -86,16 +86,16 @@ export async function openPage(browser, sharedContext) {
                 if (mode === "hold") {
                     heldRequest = event.requestId
                     heldNetworkId = event.networkId ?? events.findLast((entry) => entry.path === path && entry.method === event.request.method)?.requestId
-                } else if (mode === "rate-limit") {
+                } else if (mode === "rate-limit" || mode === "missing") {
                     await page.send("Fetch.fulfillRequest", {
-                        requestId: event.requestId, responseCode: 429,
+                        requestId: event.requestId, responseCode: mode === "missing" ? 404 : 429,
                         responseHeaders: [
                             { name: "Content-Type", value: "application/json" },
                             { name: "Access-Control-Allow-Origin", value: browserOrigin },
                             { name: "Access-Control-Expose-Headers", value: "Retry-After" },
                             { name: "Retry-After", value: "90" },
                         ],
-                        body: Buffer.from(JSON.stringify({ error: { code: "RATE_LIMITED", message: "Too many requests." } })).toString("base64"),
+                        body: Buffer.from(JSON.stringify({ error: { code: mode === "missing" ? "NOT_FOUND" : "RATE_LIMITED", message: "Unavailable." } })).toString("base64"),
                     })
                 } else await page.send("Fetch.failRequest", { requestId: event.requestId, errorReason: "Failed" })
             } else await page.send(event.responseStatusCode ? "Fetch.continueResponse" : "Fetch.continueRequest", { requestId: event.requestId })
@@ -157,11 +157,17 @@ export async function openPage(browser, sharedContext) {
         insertText: (text) => page.send("Input.insertText", { text }),
         press: (key) => page.send("Input.dispatchKeyEvent", { type: "keyDown", key, code: key === " " ? "Space" : key,
             windowsVirtualKeyCode: { Backspace: 8, " ": 32, ArrowDown: 40, Escape: 27, Delete: 46, ArrowLeft: 37, ArrowRight: 39 }[key] }),
-        width: (width) => page.send("Emulation.setDeviceMetricsOverride", { width, height: 844, deviceScaleFactor: 1, mobile: false }),
-        screenshot: async (file) => {
+        width: (width, mobile = false) => page.send("Emulation.setDeviceMetricsOverride", { width, height: 844, deviceScaleFactor: 1, mobile }),
+        key: async (key, windowsVirtualKeyCode) => {
+            for (const type of ["keyDown", "keyUp"]) await page.send("Input.dispatchKeyEvent", { type, key, code: key, windowsVirtualKeyCode })
+        },
+        screenshot: async (file, fullPage = false) => {
             if (!file) return
             await evaluate("document.fonts.ready.then(() => true)")
-            const { data } = await page.send("Page.captureScreenshot", { format: "png" })
+            const metrics = fullPage ? (await page.send("Page.getLayoutMetrics")).cssContentSize : null
+            const { data } = await page.send("Page.captureScreenshot", { format: "png",
+                ...(metrics && { captureBeyondViewport: true, clip: { ...metrics, width: await evaluate("innerWidth"), scale: 1 } }),
+            })
             await writeFile(file, Buffer.from(data, "base64"))
         },
         fault: async (path, mode, stage = "Request", method = "POST") => {
@@ -196,5 +202,5 @@ export async function login(page, email, password) {
     await page.fill("email", email)
     await page.fill("password", password)
     await page.click("Log in")
-    await page.wait("location.pathname.startsWith('/projects') || location.pathname === '/verify-email' || location.pathname.startsWith('/invitations/')", "session redirect")
+    await page.wait("location.pathname.startsWith('/projects') || location.pathname === '/verify-email' || location.pathname === '/profile' || location.pathname.startsWith('/invitations/')", "session redirect")
 }

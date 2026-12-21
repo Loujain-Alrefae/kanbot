@@ -21,6 +21,8 @@ const schema = z.looseObject({
   emailVerifications: z.array(emailVerificationRow).optional(),
   users: z.array(z.looseObject({
     ...id, name: text, email: text, passwordHash: text, createdAt: text,
+    jobTitle: text.max(100).nullable().optional(), bio: text.max(1000).nullable().optional(),
+    sessionVersion: z.number().int().min(0).max(2147483647).optional(),
   })).default([]),
   projects: z.array(z.looseObject({
     ...id, ...timestamps, userId: text, name: text, key: text, description: text,

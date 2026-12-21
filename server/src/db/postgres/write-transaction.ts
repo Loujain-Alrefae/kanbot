@@ -17,6 +17,7 @@ async function lockScope(client: PoolClient, schema: string, scope: WriteScope) 
     await lock('email', 'verification');
     return;
   }
+  if (scope.kind === 'account') return; // The version-checked UPDATE serializes changes to this user row.
   if (scope.kind === 'owner') await lock('owner', scope.ownerId);
   if (scope.projectId !== undefined) await lock('project', scope.projectId);
 }

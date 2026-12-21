@@ -96,6 +96,11 @@ function readOperations(data: Data, perform: Perform): ReadTx {
 }
 
 function writeOperations(data: Data, scope: WriteScope, perform: Perform): Omit<WriteTx, keyof ReadTx> {
+  function account() {
+    if (scope.kind !== 'account') throw new StorageError('WRITE_SCOPE', 'An account write scope is required.');
+    return data.users.find((user) => user.id === scope.userId && (user.sessionVersion ?? 0) === scope.sessionVersion);
+  }
+
   function requireOwner(ownerId: string) {
     if (scope.kind !== 'owner' || scope.ownerId !== ownerId) {
       throw new StorageError('WRITE_SCOPE', 'This operation requires the owner write scope.');
@@ -103,7 +108,7 @@ function writeOperations(data: Data, scope: WriteScope, perform: Perform): Omit<
   }
 
   function requireProject(id: string) {
-    if (scope.kind === 'registration' || scope.kind === 'email' || scope.projectId !== id) {
+    if (scope.kind === 'registration' || scope.kind === 'email' || scope.kind === 'account' || scope.projectId !== id) {
       throw new StorageError('WRITE_SCOPE', 'This operation requires the matching project write scope.');
     }
     const project = data.projects.find((row) => row.id === id && row.userId === scope.ownerId);
@@ -205,6 +210,25 @@ function writeOperations(data: Data, scope: WriteScope, perform: Perform): Omit<
         else rows[index] = row;
       });
     },
+    updateUserProfile: (changes) => perform(() => {
+      assertStorageText(changes);
+      const user = account();
+      if (!user) return false;
+      if (changes.name !== undefined) user.name = changes.name;
+      if (changes.jobTitle !== undefined) user.jobTitle = changes.jobTitle;
+      if (changes.bio !== undefined) user.bio = changes.bio;
+      return true;
+    }),
+    rotateUserPassword: (passwordHash) => perform(() => {
+      assertStorageText(passwordHash);
+      const user = account();
+      if (!user) return false;
+      const version = (user.sessionVersion ?? 0) + 1;
+      if (version > 2147483647) throw new Error('Session version exhausted.');
+      user.passwordHash = passwordHash;
+      user.sessionVersion = version;
+      return true;
+    }),
     insertUser: (user) => perform(() => {
       assertStorageText(user);
       if (scope.kind !== 'registration' || scope.email !== user.email) {

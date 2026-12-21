@@ -21,8 +21,11 @@ export const sprintSummary = z.looseObject({
 
 export const userRow = z.object({
   id: text, name: text, email: text, password_hash: text, created_at: text,
+  job_title: text.nullable().optional(), bio: text.nullable().optional(),
+  session_version: z.number().int().min(0).max(2147483647).optional(),
 }).transform((row): UserRecord => ({
   id: row.id, name: row.name, email: row.email, passwordHash: row.password_hash, createdAt: row.created_at,
+  ...(row.session_version !== undefined && { jobTitle: row.job_title, bio: row.bio, sessionVersion: row.session_version }),
 }));
 
 export const projectRow = z.object({

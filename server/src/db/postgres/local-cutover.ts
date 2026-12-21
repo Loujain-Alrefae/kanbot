@@ -6,7 +6,7 @@ import { assertDedicatedMigrationIdentity } from './real-rehearsal.js';
 
 const checksum = '55e8eccaa47bab95002ecf0f99cd43b0ecb31f959ef7c6a2a8d8eed6e1124942';
 
-export type LocalCutoverVersion = 1 | 7;
+export type LocalCutoverVersion = 1 | 7 | 8;
 
 export function isLocalCutoverTarget(connection: PostgresConfig, schema: string) {
   return connection.database === localFinal.database || Object.values(localFinal.roles).some((role) => role === connection.user) ||
@@ -24,7 +24,7 @@ export async function assertLocalCutoverReadiness(client: PoolClient, version: L
   await assertDedicatedMigrationIdentity(localFinal, client, 'app');
   const { databaseOid, schemaOid } = readLocalMigrationSettings().localFinal;
   const baseWrites = ['projects', 'sprints', 'todos'];
-  const featureWrites = version === 7 ? ['project_members', 'project_invitations', 'email_verifications',
+  const featureWrites = version >= 7 ? ['project_members', 'project_invitations', 'email_verifications',
     'registration_challenges', 'project_invitation_deliveries'] : [];
   const { rows } = await client.query<{ target: boolean; profile: boolean; idle: boolean; privileges: boolean }>(`
     SELECT d.oid::text = $1 AND n.oid::text = $2 AND EXISTS (
@@ -43,7 +43,7 @@ export async function assertLocalCutoverReadiness(client: PoolClient, version: L
           c.relowner = (SELECT oid FROM pg_roles WHERE rolname = current_user)
           OR has_table_privilege(c.oid, 'TRUNCATE,REFERENCES,TRIGGER,MAINTAIN,SELECT WITH GRANT OPTION,INSERT WITH GRANT OPTION,UPDATE WITH GRANT OPTION,DELETE WITH GRANT OPTION')
           OR has_any_column_privilege(c.oid, 'REFERENCES,SELECT WITH GRANT OPTION,INSERT WITH GRANT OPTION,UPDATE WITH GRANT OPTION')
-          OR ($11 = 7 AND (ns.nspname <> $7 OR NOT (c.relname = ANY($12::name[])))
+          OR ($11 >= 7 AND (ns.nspname <> $7 OR NOT (c.relname = ANY($12::name[])))
             AND has_any_column_privilege(c.oid, 'SELECT'))
           OR ((ns.nspname <> $7 OR NOT (c.relname = ANY($8::name[])))
             AND (has_table_privilege(c.oid, 'INSERT') OR has_any_column_privilege(c.oid, 'INSERT')))
@@ -59,8 +59,8 @@ export async function assertLocalCutoverReadiness(client: PoolClient, version: L
     ) AND NOT EXISTS (SELECT FROM pg_foreign_server f WHERE has_server_privilege(f.oid, 'USAGE')) AS privileges
     FROM pg_database d CROSS JOIN pg_namespace n WHERE d.datname = current_database() AND n.nspname = $7`,
     [databaseOid, schemaOid, checksum, localFinal.roles.app, localFinal.roles.import, localFinal.roles.reader, localFinal.schema,
-      ['users', ...baseWrites, ...featureWrites], [...baseWrites, ...featureWrites],
-      version === 7 ? [...baseWrites, 'project_members'] : baseWrites, version,
+      ['users', ...baseWrites, ...featureWrites], [...baseWrites, ...featureWrites, ...(version === 8 ? ['users'] : [])],
+      version >= 7 ? [...baseWrites, 'project_members'] : baseWrites, version,
       ['schema_migrations', 'users', ...baseWrites, ...featureWrites]]);
   if (!rows[0]?.target) throw Object.assign(new Error('Local database identity or migration history changed.'), { code: 'POSTGRES_LOCAL_IDENTITY' });
   if (!rows[0].profile) throw Object.assign(new Error('Local migration history does not match the requested startup profile.'), { code: 'POSTGRES_MIGRATION_HISTORY' });

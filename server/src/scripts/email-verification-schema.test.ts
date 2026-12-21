@@ -33,7 +33,7 @@ async function snapshot(client: PoolClient, schema: string) {
 test('Migration 003 on isolated PostgreSQL 17', async (t) => {
   const config = readPostgresTestConfig();
   const control = createPostgresPool(config);
-  const secureProfile = await readMigrations();
+  const secureProfile = (await readMigrations()).slice(0, 7);
   const profile = secureProfile.slice(0, 3);
   const initial = await readInitialMigration();
   const members = await readProjectMembersMigrations();

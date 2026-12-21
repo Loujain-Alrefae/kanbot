@@ -48,7 +48,7 @@ async function runOperations<T>(run: (perform: Perform) => Promise<T>, allowWork
 }
 
 /** Takes ownership of the supplied pool. Construction does not connect or migrate. */
-export function createPostgresStorage(pool: Pool, schema: string, { ownerMembership = false } = {}): Storage {
+export function createPostgresStorage(pool: Pool, schema: string, { ownerMembership = false, userProfile = false } = {}): Storage {
   if (!/^[a-z_][a-z0-9_]{0,62}$/.test(schema)) throw new Error('Invalid PostgreSQL read schema name.');
   const pending = new Set<Promise<unknown>>();
   let closing: Promise<void> | undefined;
@@ -77,7 +77,7 @@ export function createPostgresStorage(pool: Pool, schema: string, { ownerMembers
       return admit((client) => inPostgresTransaction(client, async () => {
         await client.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY');
         await client.query('SELECT pg_catalog.pg_current_snapshot()');
-        return runOperations((perform) => run(createPostgresReadTx(client, schema, perform, ownerMembership)));
+        return runOperations((perform) => run(createPostgresReadTx(client, schema, perform, ownerMembership, userProfile)));
       }));
     },
     write<T>(scope: WriteScope, run: (tx: WriteTx) => Promise<T>) {
@@ -87,8 +87,8 @@ export function createPostgresStorage(pool: Pool, schema: string, { ownerMembers
         if (commitUnknown && !closing && !context.getStore()?.active) return rejected(commitUnknown);
         return admit((client) => runPostgresWrite(client, schema, scopeSnapshot, allowWrite, fenceWrites, () =>
           runOperations((perform) => run({
-            ...createPostgresReadTx(client, schema, perform, ownerMembership),
-            ...createPostgresWriteTx(client, schema, scopeSnapshot, perform, allowWrite, ownerMembership),
+            ...createPostgresReadTx(client, schema, perform, ownerMembership, userProfile),
+            ...createPostgresWriteTx(client, schema, scopeSnapshot, perform, allowWrite, ownerMembership, userProfile),
           }), allowWrite)));
       } catch (error) {
         return rejected(error);

@@ -5,6 +5,7 @@ import { EmailVerificationPage } from '@/features/auth/pages/EmailVerificationPa
 import { RegisterPage } from "@/features/auth/pages/RegisterPage"
 import { AppShell } from "@/components/layout/AppShell"
 import { RouteErrorPage } from "@/components/RouteErrorPage"
+import { ProfilePage } from "@/features/profile/ProfilePage"
 import { MembersPage } from "@/features/team/MembersPage"
 import { ProjectsPage } from "@/features/projects/pages/ProjectsPage"
 import { BacklogPage } from "@/features/backlog/pages/BacklogPage"
@@ -49,6 +50,7 @@ export const router = createBrowserRouter([
           {
             element: <AppShell />,
             children: [
+              { path: "/profile", element: <ProfilePage /> },
               { path: "/projects", element: <ProjectsPage /> },
               { path: receivedRoute, element: <ReceivedInvitationsPage /> },
               {

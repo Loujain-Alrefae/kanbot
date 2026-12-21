@@ -40,6 +40,12 @@ export interface HealthResponse {
 
 // ───────────────────────────── Auth ─────────────────────────────
 
+export interface UserProfile extends User {
+  jobTitle: string | null;
+  bio: string | null;
+  emailVerified: boolean;
+}
+
 export interface User {
   id: string;
   name: string;

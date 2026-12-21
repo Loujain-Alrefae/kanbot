@@ -21,6 +21,7 @@ import { createRequireAuth } from './middleware/auth.js';
 import { createAiRouter } from './routes/ai.routes.js';
 import { createAuthRouter } from './routes/auth.routes.js';
 import { createBoardReadRouter } from './routes/board-read.routes.js';
+import { createProfileRouter } from './routes/profile.routes.js';
 import { createProjectsRouter } from './routes/projects.routes.js';
 import { createSprintsRouter } from './routes/sprints.routes.js';
 import { createTodosRouter } from './routes/todos.routes.js';
@@ -88,7 +89,7 @@ interface ApplicationConfig {
   legacyTeamTestProfile?: true;
 }
 
-async function openPostgres(target: PostgresTestSchema | undefined, emailProvider: EmailConfig['provider'] | undefined, teamsEnabled: boolean, observe?: (pool: Pool) => void) {
+async function openPostgres(target: PostgresTestSchema | undefined, emailProvider: EmailConfig['provider'] | undefined, teamsEnabled: boolean, userProfile: boolean, observe?: (pool: Pool) => void) {
   if (target && (env.NODE_ENV !== 'test' || !isOwnedPostgresTestSchema(target))) {
     throw new Error('An isolated PostgreSQL test target is required.');
   }
@@ -112,11 +113,11 @@ async function openPostgres(target: PostgresTestSchema | undefined, emailProvide
     })();
   try {
     if (target) observe?.(pool);
-    if (localCutover) await verifyLocalCutoverApplicationReadiness(pool, verificationEnabled ? 7 : 1);
-    else if (verificationEnabled) await verifyEmailOtpReadiness(pool, schema, database);
+    if (localCutover) await verifyLocalCutoverApplicationReadiness(pool, userProfile ? 8 : verificationEnabled ? 7 : 1);
+    else if (verificationEnabled) await verifyEmailOtpReadiness(pool, schema, database, userProfile);
     else if (teamsEnabled) await verifyProjectTeamsReadiness(pool, schema, database);
     else await verifyPostgresReadiness(pool, schema, database);
-    return { storage: createPostgresStorage(pool, schema, { ownerMembership: verificationEnabled || teamsEnabled }), localCutover };
+    return { storage: createPostgresStorage(pool, schema, { ownerMembership: verificationEnabled || teamsEnabled, userProfile }), localCutover };
   } catch (error) {
     const startup = error instanceof Error && 'code' in error && typeof error.code === 'string' &&
       error.code.startsWith('POSTGRES_') ? error :
@@ -140,12 +141,15 @@ export async function prepareApplication(
   if (legacyTeamTestProfile && (env.NODE_ENV !== 'test' || !postgresTest)) throw new Error('An isolated historical fixture is required.');
   if (mode === 'postgres') {
     const teams = !legacyTeamTestProfile && (Boolean(email) || process.env.PROJECT_TEAMS === 'true');
-    const { storage, localCutover } = await openPostgres(postgresTest, email?.provider, teams, observeTestPool);
-    return applicationResources(storage, localCutover ? { ...listen, host: localFinal.host } : listen, email, testEmailProvider, teams);
+    const userProfile = process.env.USER_PROFILE === 'true';
+    if (userProfile && (!email || !teams)) throw Object.assign(new Error('PostgreSQL user profiles require the OTP and team profile.'),
+      { code: 'POSTGRES_PROFILE_REQUIRES_OTP' });
+    const { storage, localCutover } = await openPostgres(postgresTest, email?.provider, teams, userProfile, observeTestPool);
+    return applicationResources(storage, localCutover ? { ...listen, host: localFinal.host } : listen, email, testEmailProvider, teams, userProfile);
   }
   if (dataFile === undefined && env.NODE_ENV === 'test' && !process.env.DATA_FILE?.trim()) throw unsafeTarget();
   const storage = await openStorage(await verifyTarget(dataFile ?? env.DATA_FILE));
-  return applicationResources(storage, listen, email, testEmailProvider, true);
+  return applicationResources(storage, listen, email, testEmailProvider, true, true);
 }
 
 /** Separate entry point for the approved loopback rehearsals. Never selected by STORAGE. */
@@ -194,7 +198,7 @@ async function prepareMigrationReader(connection: PostgresConfig, { schema, host
 }
 
 function applicationResources(storage: Storage, listen: ApplicationResources['listen'],
-  email?: EmailConfig, providerOverride?: EmailProvider, teamsEnabled = false): ApplicationResources {
+  email?: EmailConfig, providerOverride?: EmailProvider, teamsEnabled = false, userProfile = false): ApplicationResources {
   const emailService = email && new EmailService(providerOverride ??
     (email.provider === 'mock' ? new MockEmailProvider() : new BrevoEmailProvider(email.apiKey)), email.timeoutMs);
   const verification = email && emailService && new EmailVerification(storage, emailService, email);
@@ -218,6 +222,7 @@ function applicationResources(storage: Storage, listen: ApplicationResources['li
         todos: createTodosRouter(storage),
         ai: createAiRouter(storage),
         ...(teams && { teams }),
+        ...(userProfile && { profile: createProfileRouter(storage) }),
       });
       verification?.start();
       registration?.start();

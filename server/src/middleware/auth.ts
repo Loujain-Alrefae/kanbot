@@ -10,6 +10,7 @@ declare global {
   namespace Express {
     interface Request {
       user?: User;
+      authSessionVersion?: number;
     }
   }
 }
@@ -29,8 +30,9 @@ export function createRequireAuth(storage: Storage) {
       throw error;
     }) : undefined;
     if (res.destroyed || res.writableEnded) return;
-    if (!user) throw new AppError(401, 'UNAUTHORIZED', 'Your session has expired. Please sign in again.');
+    if (!user || (user.sessionVersion ?? 0) !== (payload?.sv ?? 0)) throw new AppError(401, 'UNAUTHORIZED', 'Your session has expired. Please sign in again.');
     req.user = toUserIdentity(user);
+    req.authSessionVersion = payload?.sv ?? 0;
     // Express dispatches the next handler synchronously. Its work is registered
     // while this middleware's promise is still pending.
     next();

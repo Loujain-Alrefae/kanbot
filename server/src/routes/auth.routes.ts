@@ -10,6 +10,7 @@ import type { EmailVerification } from '../email/verification.js';
 import { StorageError, type Storage } from '../db/storage.js';
 import { AppError, badRequest } from '../lib/errors.js';
 import { signToken } from '../lib/jwt.js';
+import { passwordPolicy } from '../lib/password-policy.js';
 import { hashPassword, verifyPassword } from '../lib/password.js';
 import { currentUser, createRequireAuth, toUserIdentity } from '../middleware/auth.js';
 import { parseShape, validateRequestText } from '../middleware/validate.js';
@@ -31,7 +32,7 @@ const registrationEmail = email.pipe(z.string().max(254));
 const registerSchema = z.object({
   name: z.string().trim().min(1, 'Name is required').max(80),
   email,
-  password: z.string().min(8, 'Password must be at least 8 characters').max(200),
+  password: passwordPolicy,
 });
 
 const loginSchema = z.object({
@@ -127,7 +128,7 @@ export function createAuthRouter(storage: Storage, verification?: EmailVerificat
       // Same message for both cases so emails can't be enumerated.
       throw new AppError(401, 'UNAUTHORIZED', 'Incorrect email or password.');
     }
-    res.set('Cache-Control', 'no-store').json({ token: signToken(user.id), user: toUserIdentity(user) } satisfies AuthResponse);
+    res.set('Cache-Control', 'no-store').json({ token: signToken(user.id, user.sessionVersion), user: toUserIdentity(user) } satisfies AuthResponse);
   }));
 
   router.get('/me', createRequireAuth(storage), (req, res) => {

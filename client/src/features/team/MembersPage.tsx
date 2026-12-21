@@ -3,6 +3,7 @@ import { Link, useParams } from "react-router"
 import { MoreHorizontal, UserPlus } from "lucide-react"
 import { toast } from "sonner"
 import { PageHeader } from "@/components/layout/PageHeader"
+import { UserAvatar } from "@/components/UserAvatar"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -129,9 +130,7 @@ function MembersView({ projectId }: { projectId: string }) {
                     <ul className="divide-y rounded-xl border bg-card">
                         {visibleMembers.map((member) => (
                             <li key={member.userId} className="flex flex-wrap items-center gap-3 p-3 sm:p-4">
-                                <span aria-hidden="true" className="flex size-10 shrink-0 items-center justify-center rounded-full bg-primary/10 text-sm font-semibold text-primary">
-                                    {member.name.trim().split(/\s+/).slice(0, 2).map((part) => part[0]?.toUpperCase()).join("") || "?"}
-                                </span>
+                                <UserAvatar userId={member.userId} name={member.name} />
                                 <div className="min-w-0 flex-1 basis-36">
                                     <p className="font-medium wrap-anywhere">{member.name}
                                         {member.userId === viewer && <span className="ml-2 text-xs text-muted-foreground">You</span>}

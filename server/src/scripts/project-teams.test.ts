@@ -853,7 +853,7 @@ test('project teams on isolated PostgreSQL 17', { skip: process.env.M32_JSON_ONL
   const pool = createPostgresPool(db);
   const role = 'kanbot_m2_app';
   const appPool = () => new Pool({ ...db, options: '-c role=' + role + ' -c statement_timeout=15000' });
-  const otpProfile = await readMigrations();
+  const otpProfile = (await readMigrations()).slice(0, 7);
   const migrations = otpProfile.slice(0, 5);
   try {
     for (const [name, run] of [

@@ -173,7 +173,9 @@ try {
     await forbiddenProject(guest)
 
     await guest.navigate("/projects")
-    await guest.clickAria("Log out")
+    await guest.clickAria("Account menu")
+
+    await guest.click("Log out")
     await guest.text("Welcome back")
     await login(guest, actors.member.email, projectPassword)
     await guest.navigate("/invitations/received")
@@ -187,7 +189,9 @@ try {
     await sibling.fault("/api/me/invitations", "hold", "Response", "GET")
     await sibling.navigate("/invitations/received")
     await sibling.waitForHeldRequest()
-    await guest.clickAria("Log out")
+    await guest.clickAria("Account menu")
+
+    await guest.click("Log out")
     await sibling.text("Welcome back")
     await sibling.expectHeldResponseCanceled()
     await sibling.stopIntercepting()
