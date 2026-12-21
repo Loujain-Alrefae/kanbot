@@ -1,6 +1,6 @@
 # Email verification and delivery
 
-Email is opt-in. Set `EMAIL_PROVIDER=mock` for local work and use an isolated JSON file or a test PostgreSQL schema migrated through 003. For PostgreSQL, apply the existing application grants and the membership and email verification grants to the restricted application role. The current `kanbot_local` startup path uses profile 001. Its upgrade requires the approved local rollout and matching runtime configuration.
+Email is opt-in. Set `EMAIL_PROVIDER=mock` for local work and use an isolated JSON file or a test PostgreSQL schema migrated through 003. For PostgreSQL, apply the existing application grants and the membership and email verification grants to the restricted application role. For `kanbot_local`, follow the [local 001–007 compatibility runbook](../db/migration/local-upgrade-001-007.md) and the separately approved upgrade plan.
 
 Registration uses POST /api/auth/registration/confirm with email and a six-digit code. Legacy account verification uses POST /api/auth/email-verification/confirm with the code and the bearer session that requested it. Project invitation emails continue to use APP_PUBLIC_URL for their links. See secure-registration.md for OTP configuration and the migration.
 

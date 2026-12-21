@@ -11,7 +11,7 @@ import { createPostgresReader, createPostgresStorage } from './db/postgres/reade
 import { verifyProjectTeamsReadiness, verifyEmailOtpReadiness, verifyLocalCutoverApplicationReadiness, verifyLocalFinalReadiness, verifyPostgresReadiness, verifyRealRehearsalReadiness } from './db/postgres/readiness.js';
 import { readRealRehearsalConfig, realRehearsal } from './db/postgres/real-rehearsal.js';
 import { localFinal, readLocalFinalConfig } from './db/postgres/local-final.js';
-import { assertLocalCutoverConfig } from './db/postgres/local-cutover.js';
+import { assertLocalCutoverConfig, isLocalCutoverTarget } from './db/postgres/local-cutover.js';
 import { assertNeonStagingGrants, assertNeonStagingIdentity, readNeonStagingTarget } from './db/postgres/neon-staging.js';
 import type { PostgresConfig } from './db/postgres/config.js';
 import { isOwnedPostgresTestSchema, type PostgresTestSchema } from './db/postgres/test-database.js';
@@ -88,28 +88,31 @@ interface ApplicationConfig {
   legacyTeamTestProfile?: true;
 }
 
-async function openPostgres(target: PostgresTestSchema | undefined, verificationEnabled: boolean, teamsEnabled: boolean, observe?: (pool: Pool) => void) {
+async function openPostgres(target: PostgresTestSchema | undefined, emailProvider: EmailConfig['provider'] | undefined, teamsEnabled: boolean, observe?: (pool: Pool) => void) {
   if (target && (env.NODE_ENV !== 'test' || !isOwnedPostgresTestSchema(target))) {
     throw new Error('An isolated PostgreSQL test target is required.');
   }
   if (env.NODE_ENV === 'test' && !target) {
     throw new Error('PostgreSQL test startup requires an owned test schema.');
   }
+  const verificationEnabled = emailProvider !== undefined;
   const { schema, database, pool, localCutover } = target
     ? { schema: target.name, database: testDatabaseName, pool: target.openApplicationPool(), localCutover: false }
     : (() => {
       const { connection, schema } = readRuntimePostgresConfig(env.DATABASE_URL, env.POSTGRES_SCHEMA);
-      const localCutover = connection.database === localFinal.database;
-      if (localCutover && (verificationEnabled || teamsEnabled)) {
-        throw Object.assign(new Error('Email verification needs the approved local database upgrade.'),
-          { code: 'POSTGRES_MIGRATIONS_REQUIRED' });
+      const localCutover = isLocalCutoverTarget(connection, schema);
+      if (localCutover) {
+        assertLocalCutoverConfig(connection, schema);
+        if ((verificationEnabled || teamsEnabled) && emailProvider !== 'mock') {
+          throw Object.assign(new Error('Upgraded local PostgreSQL requires EMAIL_PROVIDER=mock.'),
+            { code: 'POSTGRES_LOCAL_MOCK_EMAIL_REQUIRED' });
+        }
       }
-      if (localCutover) assertLocalCutoverConfig(connection, schema);
       return { schema, database: connection.database, pool: createPostgresPool(connection), localCutover };
     })();
   try {
     if (target) observe?.(pool);
-    if (localCutover) await verifyLocalCutoverApplicationReadiness(pool);
+    if (localCutover) await verifyLocalCutoverApplicationReadiness(pool, verificationEnabled ? 7 : 1);
     else if (verificationEnabled) await verifyEmailOtpReadiness(pool, schema, database);
     else if (teamsEnabled) await verifyProjectTeamsReadiness(pool, schema, database);
     else await verifyPostgresReadiness(pool, schema, database);
@@ -137,7 +140,7 @@ export async function prepareApplication(
   if (legacyTeamTestProfile && (env.NODE_ENV !== 'test' || !postgresTest)) throw new Error('An isolated historical fixture is required.');
   if (mode === 'postgres') {
     const teams = !legacyTeamTestProfile && (Boolean(email) || process.env.PROJECT_TEAMS === 'true');
-    const { storage, localCutover } = await openPostgres(postgresTest, Boolean(email), teams, observeTestPool);
+    const { storage, localCutover } = await openPostgres(postgresTest, email?.provider, teams, observeTestPool);
     return applicationResources(storage, localCutover ? { ...listen, host: localFinal.host } : listen, email, testEmailProvider, teams);
   }
   if (dataFile === undefined && env.NODE_ENV === 'test' && !process.env.DATA_FILE?.trim()) throw unsafeTarget();

@@ -6,7 +6,7 @@ import { verificationOtpColumns, verificationUpdateColumns } from './email-verif
 import { inPostgresTransaction, withPostgresClient } from './pool.js';
 import { assertRealRehearsalReadOnly, realRehearsal } from './real-rehearsal.js';
 import { assertLocalFinalReadOnly, localFinal } from './local-final.js';
-import { assertLocalCutoverReadiness } from './local-cutover.js';
+import { assertLocalCutoverReadiness, type LocalCutoverVersion } from './local-cutover.js';
 
 const tables = {
   schema_migrations: 'version:int4 filename checksum applied_at:timestamptz',
@@ -95,8 +95,9 @@ export async function verifyEmailVerificationReadiness(pool: Pool, schema: strin
   return verifyReadiness(pool, schema, database, undefined, undefined, 3);
 }
 
-export async function verifyLocalCutoverApplicationReadiness(pool: Pool) {
-  return verifyReadiness(pool, localFinal.schema, localFinal.database, undefined, assertLocalCutoverReadiness);
+export async function verifyLocalCutoverApplicationReadiness(pool: Pool, version: LocalCutoverVersion = 1) {
+  return verifyReadiness(pool, localFinal.schema, localFinal.database, undefined,
+    (client) => assertLocalCutoverReadiness(client, version), version);
 }
 
 export async function verifyRealRehearsalReadiness(pool: Pool) {
@@ -113,7 +114,8 @@ async function verifyReadiness(pool: Pool, schema: string, database: string,
   if (!/^[a-z_][a-z0-9_]{0,62}$/.test(schema)) throw notReady('POSTGRES_SCHEMA_INVALID', 'Invalid PostgreSQL schema.');
   const expected = migrationManifest(await (version >= 3 ? (await readMigrations()).slice(0, version) :
     version === 2 ? readProjectMembersMigrations() : readInitialMigration()));
-  if (expected.length !== version || (version >= 3 && expected[2]?.filename !== '003_email_verification.sql') ||
+  if (expected.length !== version || expected[0]?.filename !== '001_initial.sql' ||
+      (version >= 2 && expected[1]?.filename !== '002_project_members.sql') || (version >= 3 && expected[2]?.filename !== '003_email_verification.sql') ||
       (version >= 4 && expected[3]?.filename !== '004_secure_registration.sql') ||
       (version >= 5 && expected[4]?.filename !== '005_project_invitation_delivery.sql') ||
       (version >= 6 && expected[5]?.filename !== '006_email_otp.sql') ||
@@ -167,10 +169,37 @@ async function verifyReadiness(pool: Pool, schema: string, database: string,
       WHERE ns.nspname = $1 AND con.convalidated
         AND (con.conname NOT IN ('projects_require_owner_membership', 'project_members_owner_matches_project')
              OR (con.contype = 'f' AND con.condeferrable AND con.condeferred AND con.confdeltype = 'a'))
+        AND (NOT $2::boolean OR CASE con.conname
+          WHEN 'projects_require_owner_membership' THEN
+            con.conrelid = to_regclass(format('%I.projects', $1::text))
+            AND pg_get_constraintdef(con.oid) = format('FOREIGN KEY (id, user_id) REFERENCES %I.project_members(project_id, owner_user_id) DEFERRABLE INITIALLY DEFERRED', $1::text)
+          WHEN 'project_members_owner_matches_project' THEN
+            con.conrelid = to_regclass(format('%I.project_members', $1::text))
+            AND pg_get_constraintdef(con.oid) = format('FOREIGN KEY (project_id, owner_user_id) REFERENCES %I.projects(id, user_id) DEFERRABLE INITIALLY DEFERRED', $1::text)
+          WHEN 'registration_challenges_recovery_budget_check' THEN
+            con.contype = 'c' AND con.conrelid = to_regclass(format('%I.registration_challenges', $1::text))
+            AND pg_get_constraintdef(con.oid) = 'CHECK (((recovery_failed IS NULL) OR ((otp_failures IS NOT NULL) AND (((otp_failures - (recovery_failed)::integer) >= 0) AND ((otp_failures - (recovery_failed)::integer) <= 4)))))'
+          ELSE CASE
+            WHEN right(con.conname, 5) = '_pkey' THEN
+              con.contype = 'p' AND con.conrelid = to_regclass(format('%I.%I', $1::text, left(con.conname, -5)))
+              AND pg_get_constraintdef(con.oid) = CASE con.conname
+                WHEN 'schema_migrations_pkey' THEN 'PRIMARY KEY (version)'
+                WHEN 'project_members_pkey' THEN 'PRIMARY KEY (project_id, user_id)'
+                WHEN 'email_verifications_pkey' THEN 'PRIMARY KEY (user_id)'
+                WHEN 'registration_challenges_pkey' THEN 'PRIMARY KEY (email)'
+                WHEN 'project_invitation_deliveries_pkey' THEN 'PRIMARY KEY (invitation_id)'
+                ELSE 'PRIMARY KEY (id)'
+              END
+            WHEN right(con.conname, 5) = '_fkey' THEN con.contype = 'f'
+            ELSE true
+          END
+        END)
       UNION
       SELECT idx.relname::text FROM pg_catalog.pg_class idx JOIN pg_catalog.pg_namespace ns ON ns.oid = idx.relnamespace
       JOIN pg_catalog.pg_index i ON i.indexrelid = idx.oid
       WHERE ns.nspname = $1 AND i.indisvalid AND i.indisready
+        AND (NOT $2::boolean OR (right(idx.relname, 5) NOT IN ('_pkey', '_fkey')
+          AND idx.relname NOT IN ('projects_require_owner_membership', 'project_members_owner_matches_project', 'registration_challenges_recovery_budget_check')))
         AND (idx.relname <> 'one_active_sprint_per_project' OR
           (i.indisunique AND i.indpred IS NOT NULL AND i.indrelid = to_regclass(format('%I.sprints', $1::text))
            AND pg_get_indexdef(i.indexrelid, 1, false) = 'project_id'
@@ -179,7 +208,7 @@ async function verifyReadiness(pool: Pool, schema: string, database: string,
           (i.indisunique AND i.indnkeyatts = 2 AND i.indrelid = to_regclass(format('%I.project_invitations', $1::text))
            AND pg_get_indexdef(i.indexrelid, 1, false) = 'project_id'
            AND pg_get_indexdef(i.indexrelid, 2, false) = 'email_normalized'
-           AND pg_get_expr(i.indpred, i.indrelid) = '(status = ''pending''::text)'))`, [schema]);
+           AND pg_get_expr(i.indpred, i.indrelid) = '(status = ''pending''::text)'))`, [schema, Boolean(checkApplication)]);
     const objectNames = new Set(objects.map(({ name }) => name));
     const otpObjects = ['registration_challenges_otp_failures_check', 'email_verifications_otp_failures_check', 'email_verifications_otp_state_check'];
     const expectedObjects = [...requiredObjects, ...(version === 7 ? ['registration_challenges_recovery_budget_check'] : []), ...(version >= 6 ? otpObjects : []), ...(version >= 2 ? memberObjects : []),
@@ -213,6 +242,8 @@ async function verifyProjectMembersPrivileges(client: PoolClient, schema: string
   const { rows } = await client.query<{ allowed: boolean }>(`
     SELECT NOT has_schema_privilege($1, 'CREATE')
       AND has_table_privilege(members, 'DELETE')
+      AND NOT has_table_privilege(members, 'INSERT')
+      AND NOT has_column_privilege(members, 'owner_user_id', 'INSERT')
       AND has_column_privilege(members, 'project_id', 'INSERT')
       AND has_column_privilege(members, 'user_id', 'INSERT')
       AND has_column_privilege(members, 'joined_at', 'INSERT')

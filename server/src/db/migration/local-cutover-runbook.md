@@ -1,5 +1,7 @@
 # B4.5 local cutover
 
+For the approved 001–007 startup profiles and the separately approved upgrade, see [Local PostgreSQL upgrade from 001 to 007](./local-upgrade-001-007.md).
+
 ## Daily startup
 
 Start the existing local PostgreSQL 17 Windows service if it is stopped. Inspect the service name before starting it. The expected endpoint is `127.0.0.1:5432`. Set up the ignored `server/local-migration.local.json` before using this runbook.

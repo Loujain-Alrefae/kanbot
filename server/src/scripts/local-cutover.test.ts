@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import { Client, Pool } from 'pg';
 import { journalFor, type SnapshotProof } from '../db/migration/rehearsal-journal.js';
 import { createSnapshotTransfer } from '../db/migration/snapshot-transfer.js';
-import { assertLocalCutoverConfig } from '../db/postgres/local-cutover.js';
+import { assertLocalCutoverConfig, isLocalCutoverTarget } from '../db/postgres/local-cutover.js';
 import { verifyLocalCutoverApplicationReadiness, verifyPostgresReadiness } from '../db/postgres/readiness.js';
 import { testFile } from './storage-fixtures.js';
 
@@ -23,6 +23,11 @@ test('local cutover is restricted to the approved role, loopback and schema', ()
       { code: 'POSTGRES_LOCAL_TARGET_REFUSED' });
   }
   assert.throws(() => assertLocalCutoverConfig(config, 'public'), { code: 'POSTGRES_LOCAL_TARGET_REFUSED' });
+  for (const user of ['kanbot_local_app', 'kanbot_local_reader', 'kanbot_local_migrator']) {
+    assert.equal(isLocalCutoverTarget({ ...config, database: 'restore_fixture', user }, 'another_schema'), true);
+  }
+  assert.equal(isLocalCutoverTarget({ ...config, database: 'restore_fixture', user: 'another_user' }, 'kanbot'), true);
+  assert.equal(isLocalCutoverTarget({ ...config, database: 'generic', user: 'another_user' }, 'fixture'), false);
 });
 
 test('migration readiness does not require the application role on the local final schema', async (t) => {
@@ -43,6 +48,8 @@ test('migration readiness does not require the application role on the local fin
   await assert.rejects(verifyPostgresReadiness(pool, 'kanbot', 'kanbot_local'), { code: 'POSTGRES_MIGRATIONS_REQUIRED' });
   assert.equal(requiredRole, undefined);
   await assert.rejects(verifyLocalCutoverApplicationReadiness(pool), { code: 'POSTGRES_DEDICATED_IDENTITY' });
+  assert.equal(requiredRole, 'kanbot_local_app');
+  await assert.rejects(verifyLocalCutoverApplicationReadiness(pool, 7), { code: 'POSTGRES_DEDICATED_IDENTITY' });
   assert.equal(requiredRole, 'kanbot_local_app');
 });
 
