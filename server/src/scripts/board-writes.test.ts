@@ -587,9 +587,9 @@ test('CP3 writes through the real JSON adapter and an isolated HTTP server', asy
       if (phase === 'before-write') {
         f.hooks.wrapRead = (tx) => ({
           ...tx,
-          async findOwnedTodo(...args) {
+          async findTodoProject(...args) {
             await pause();
-            return tx.findOwnedTodo(...args);
+            return tx.findTodoProject(...args);
           },
         });
       } else {

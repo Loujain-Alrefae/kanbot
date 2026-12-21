@@ -1,0 +1,217 @@
+import assert from "node:assert/strict"
+import { startAuthFixture, legacy } from "./auth-fixture.mjs"
+
+import { connection, devtools, login, openPage, until } from "./browser-fixture.mjs"
+const signup = "/api/auth/registration/"
+const verify = "/api/auth/email-verification"
+const password = "synthetic-test-password"
+const quoted = JSON.stringify
+
+async function openForm(page, email) {
+    await page.text("Create your account")
+    await page.fill("registration-email", email)
+    await page.fill("registration-name", "Synthetic owner")
+    await page.fill("registration-password", password)
+    await page.fill("registration-confirm-password", password)
+}
+
+async function start(page, email) {
+    await page.navigate("/register")
+    await openForm(page, email)
+    await page.click("Create account", true)
+    await page.text("Verify your email")
+}
+
+async function codeFrom(fixture, address, subject = "Finish creating your Kanbot account") {
+    return until(() => fixture.inbox.messages.findLast((mail) =>
+        mail.recipient.email === address && mail.subject === subject)?.text.match(/Verification code: ([0-9]{6})/)?.[1],
+    "mock verification code")
+}
+
+async function enterCode(page, code, button) {
+    await page.fill("email-code", code)
+    await page.click(button, true)
+}
+
+const fixture = await startAuthFixture()
+let browser
+const pages = []
+try {
+    const { webSocketDebuggerUrl } = await (await fetch(devtools + "/json/version")).json()
+    browser = await connection(webSocketDebuggerUrl)
+    const page = await openPage(browser)
+    pages.push(page)
+
+    await page.navigate("/projects/")
+    await page.wait("location.pathname === '/login' && location.search.includes('redirect=')", "protected route")
+    await page.click("Create one")
+    await page.text("Create your account")
+    assert.deepEqual(await page.evaluate("[...document.querySelectorAll('input')].map(i => i.id)"),
+        ["registration-name", "registration-email", "registration-password", "registration-confirm-password"])
+    await openForm(page, "invalid address")
+    await page.click("Create account")
+    await page.text("Enter a valid email address.")
+    assert.equal(page.count(signup + "start"), 0)
+
+    await openForm(page, legacy.email)
+    await page.fill("registration-confirm-password", "not-the-test-password")
+    await page.click("Create account")
+    await page.text("Passwords do not match.")
+    await page.fill("registration-confirm-password", password)
+    await page.click("Create account", true)
+    await page.text("If this email is eligible")
+    await page.text("Resend in")
+    assert.equal(page.count(signup + "start"), 1)
+    assert.equal(await page.session(), null)
+    await page.click("Change email")
+    await page.text("Create your account")
+    assert.equal(await page.evaluate("document.getElementById('registration-password').value === ''"), true)
+
+    await page.width(390)
+    if (!await page.evaluate("document.documentElement.classList.contains('dark')")) await page.clickAria("Switch to dark mode")
+    assert.equal(await page.evaluate("document.documentElement.scrollWidth <= innerWidth"), true)
+    await page.evaluate("document.getElementById('registration-password').focus()")
+    await page.tab()
+    assert.equal(await page.evaluate("document.activeElement.getAttribute('aria-label')"), "Show password")
+
+    const address = "new-owner@example.test"
+    await openForm(page, address)
+    await page.click("Create account", true)
+    await page.text("Verify your email")
+    await page.wait("document.activeElement.id === 'email-code'", "OTP autofocus")
+    assert.equal(await page.evaluate("document.querySelectorAll('[data-otp-digit]').length"), 6)
+    assert.equal(page.count(signup + "start"), 2)
+    assert.equal(page.count(signup + "complete"), 0)
+    assert.equal(await page.session(), null)
+    await page.screenshot(process.env.M41_SCREENSHOT)
+    const code = await codeFrom(fixture, address)
+    assert.equal(fixture.inbox.messages.some((mail) => mail.recipient.email === legacy.email), false)
+    const wrong = code === "000000" ? "000001" : "000000"
+    const independent = await openPage(browser)
+    pages.push(independent)
+    await start(independent, address)
+    await enterCode(independent, wrong, "Verify & create account")
+    await independent.text("This code is incorrect")
+    const binding = await page.response(signup + "start")
+    const independentBinding = await independent.response(signup + "start")
+    assert.notEqual(binding.context, independentBinding.context)
+    await page.tokenIsAbsent(binding.context)
+    await independent.tokenIsAbsent(independentBinding.context)
+    assert.equal(await page.evaluate("indexedDB.databases().then((databases) => databases.length)"), 0)
+    await enterCode(page, wrong, "Verify & create account")
+    await page.text("This code is incorrect")
+    assert.equal(page.count(signup + "complete"), 0)
+    await page.evaluate("document.getElementById('email-code').focus()")
+    const entered = () => page.evaluate("[...document.querySelectorAll('[data-otp-digit]')].map((input) => input.value).join('')")
+    await page.width(320)
+    assert.equal(await page.evaluate("document.documentElement.scrollWidth <= innerWidth"), true)
+    await page.insertText("\u0660")
+    await page.insertText("\u0661")
+    assert.equal(await entered(), "01")
+    await page.press("Backspace")
+    assert.equal(await entered(), "0")
+    await page.press("ArrowLeft")
+    await page.press("Delete")
+    assert.equal(await entered(), "")
+    await page.insertText("A")
+    assert.equal(await entered(), "")
+    await page.insertText("\u0660\u0661\u0662\u0663\u0664\u0665")
+    assert.equal(await entered(), "012345")
+    await page.press("ArrowLeft")
+    await page.insertText("8")
+    assert.equal(await entered(), "012385")
+    await page.press("ArrowRight")
+    await page.evaluate("(() => { const transfer = new DataTransfer(); transfer.setData('text/plain', '012345'); document.activeElement.dispatchEvent(new ClipboardEvent('paste',{clipboardData:transfer,bubbles:true,cancelable:true})) })()")
+    assert.equal(await entered(), "012345")
+    await page.width(390)
+    await page.fill("email-code", code)
+    await page.evaluate("document.getElementById('email-code').focus()")
+    assert.equal(await page.evaluate("document.activeElement.autocomplete"), "one-time-code")
+    assert.equal(await page.evaluate("document.activeElement.inputMode"), "numeric")
+    assert.equal(page.count(signup + "confirm"), 1)
+    await page.tokenIsAbsent(code)
+    await page.click("Verify & create account", true)
+    await page.wait("location.pathname === '/projects/'", "registration session and safe redirect")
+    assert.equal(page.count(signup + "confirm"), 2)
+    assert.equal(page.count(signup + "complete"), 1)
+    const proof = await page.response(signup + "confirm")
+    await page.tokenIsAbsent(proof.authorization)
+    assert.equal(await page.evaluate("JSON.stringify({...localStorage,...sessionStorage}).includes(" + quoted(password) + ")"), false)
+    assert.ok(await page.session())
+    await page.width(1440)
+    await page.clickAria("Log out")
+    await page.text("Welcome back")
+    await login(page, address, password)
+    await page.text("New project")
+    await page.clickAria("Log out")
+    await page.text("Welcome back")
+
+    await start(page, "refresh@example.test")
+    await page.reload()
+    await page.text("Create your account")
+    assert.equal(await page.evaluate("document.getElementById('registration-password').value === ''"), true)
+    assert.equal(await page.session(), null)
+    await openForm(page, "refresh@example.test")
+    await page.click("Create account")
+    await page.text("Verify your email")
+    await enterCode(page, await codeFrom(fixture, "refresh@example.test"), "Verify & create account")
+    await page.text("New project")
+    await page.clickAria("Log out")
+    await page.text("Welcome back")
+
+    await start(page, "interrupted@example.test")
+    const interrupted = await codeFrom(fixture, "interrupted@example.test")
+    await page.fault(signup + "confirm", "disconnect")
+    const beforeConfirm = page.count(signup + "confirm")
+    await enterCode(page, interrupted, "Verify & create account")
+    await page.text("confirm the result")
+    assert.equal(page.count(signup + "confirm"), beforeConfirm + 1)
+
+    const ambiguous = "unknown-complete@example.test"
+    await start(page, ambiguous)
+    await page.fault(signup + "complete", "disconnect", "Response")
+    const beforeComplete = page.count(signup + "complete")
+    await enterCode(page, await codeFrom(fixture, ambiguous), "Verify & create account")
+    await page.text("whether your account was created")
+    assert.equal(page.count(signup + "complete"), beforeComplete + 1)
+    assert.equal(await page.session(), null)
+    await page.click("Log in")
+    await login(page, ambiguous, password)
+    await page.clickAria("Log out")
+    await page.text("Welcome back")
+
+    await page.navigate("/login?redirect=%2F%2Fexample.invalid")
+    await login(page, legacy.email, legacy.password)
+    await page.text("Fixture project")
+    await page.click("Verify email")
+    await page.click("Send verification code", true)
+    const legacyCode = await codeFrom(fixture, legacy.email, "Verify your Kanbot email address")
+    assert.equal(page.count(verify + "/resend"), 1)
+    const other = await openPage(browser)
+    pages.push(other)
+    await other.navigate("/login")
+    await login(other, legacy.email, legacy.password)
+    await other.click("Verify email")
+    await enterCode(other, legacyCode, "Verify email")
+    await other.text("different session")
+    await enterCode(page, legacyCode, "Verify email")
+    await page.text("Email verified")
+    await page.click("Back to projects")
+    await page.text("Fixture project")
+    assert.equal(await page.evaluate("document.body.innerText.includes('Verify email')"), false)
+
+    await page.clickAria("Log out")
+    await page.text("Welcome back")
+    await page.navigate("/register")
+    await openForm(page, "rate-limit@example.test")
+    await page.fault(signup + "start", "rate-limit")
+    await page.click("Create account")
+    await page.text("Too many requests")
+    assert.equal(await page.evaluate("document.querySelector('form button[type=submit]').disabled"), true)
+
+    console.log("Browser integration passed: OTP registration, context isolation, recovery, normal login, storage safety, mobile and keyboard, reload, unknown completion, and session-bound verification.")
+} finally {
+    await Promise.allSettled(pages.map((page) => page.close()))
+    browser?.close()
+    await fixture.stop()
+}

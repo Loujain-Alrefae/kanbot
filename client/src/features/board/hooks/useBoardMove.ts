@@ -4,9 +4,9 @@ import { locateInColumns, moveInColumns } from "@/lib/board"
 import type { SprintBoardResponse } from "@/types/api"
 
 /* Moves a card on the board. The body is the API's: { status?, position }. */
-export function useBoardMove(sprintId: string | undefined) {
+export function useBoardMove(projectId: string, sprintId: string | undefined) {
     return useOptimisticMove<SprintBoardResponse>({
-        queryKey: sprintKeys.board(sprintId ?? ""),
+        queryKey: sprintKeys.board(projectId, sprintId ?? ""),
         apply: (board, { id, body }) => {
         // No status in the body = the card stays in its column and only changes position.
         const toStatus = body.status ?? locateInColumns(board.columns, id)?.status

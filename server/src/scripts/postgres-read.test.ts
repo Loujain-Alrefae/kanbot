@@ -8,7 +8,7 @@ import type { PoolClient } from 'pg';
 import { readProjectContext, readSprintContext } from '../ai/context.js';
 import { openJsonStorage } from '../db/json-storage.js';
 import { readPostgresTestConfig } from '../db/postgres/config.js';
-import { migrateTestSchema, readMigrations } from '../db/postgres/migrate.js';
+import { migrateTestSchema, readInitialMigration } from '../db/postgres/migrate.js';
 import { createPostgresPool, inPostgresTransaction, withPostgresClient } from '../db/postgres/pool.js';
 import { createPostgresReader, type PostgresReader } from '../db/postgres/reader.js';
 import { withPostgresTestSchema, type PostgresTestSchema } from '../db/postgres/test-database.js';
@@ -122,7 +122,7 @@ test('B3.2 read parity on an isolated PostgreSQL schema', async (t) => {
   const control = createPostgresPool(config);
   try {
     await withPostgresTestSchema(control, config, async (target) => {
-      await migrateTestSchema(target, await readMigrations());
+      await migrateTestSchema(target, await readInitialMigration());
       await fixtureTransaction(target, insertReadFixture);
       const pool = createPostgresPool(config);
       const reader = createPostgresReader(pool, target.name);

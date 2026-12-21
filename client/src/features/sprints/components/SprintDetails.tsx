@@ -22,7 +22,7 @@ export function SprintDetails({ sprint, autoSummary = false }: SprintDetailsProp
     const [selectedTodoId, setSelectedTodoId] = useState<string | null>(null)
     const stats = displayStats(sprint)
 
-    const board = useSprintBoard(sprint.id)
+    const board = useSprintBoard(sprint.projectId, sprint.id)
 
     const carried = stats.carriedOver === null ? "n/a" : `${stats.carriedOver} ${stats.carriedOver === 1 ? "todo" : "todos"}`
 

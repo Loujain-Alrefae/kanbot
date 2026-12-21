@@ -11,7 +11,8 @@ import { invalidStorageText } from '../lib/storage-text.js';
 import { currentUser } from '../middleware/auth.js';
 import { parse } from '../middleware/validate.js';
 import { trackHandler } from '../request-work.js';
-import { readOwnedProject, readSprintWithStats } from '../services/board-read.service.js';
+import { forbidden, requireProjectPermission, writeAuthorizedProject, type ProjectPermission } from '../services/project-authorization.js';
+import { readSprintWithStats } from '../services/board-read.service.js';
 import type {
   AiStatusResponse,
   ChatResponse,
@@ -31,6 +32,7 @@ const planSchema = z.object({
 });
 
 const chatSchema = z.object({
+  operation: z.enum(['estimate', 'standup']).optional(),
   messages: z
     .array(z.object({ role: z.enum(['user', 'assistant']), content: z.string().trim().min(1).max(4000) }))
     .min(1)
@@ -39,7 +41,7 @@ const chatSchema = z.object({
 });
 
 /** Mount at /api behind authentication. */
-export function createAiRouter(storage: Storage) {
+export function createAiRouter(storage: Storage, summarize = summarizeSprint) {
   const router = Router();
 
   // Free AI tiers have low limits; this keeps a stuck useEffect loop from burning them.
@@ -53,60 +55,77 @@ export function createAiRouter(storage: Storage) {
     handler: (_req, _res, next) => next(new AppError(429, 'RATE_LIMITED', 'Too many AI requests. Wait a minute and try again.')),
   });
 
+  async function requireUnchangedAccess(actor: string, project: string | string[] | undefined,
+    permission: ProjectPermission, previous: string, resource = 'Project') {
+    const current = await storage.read((tx) => requireProjectPermission(tx, actor, project, permission, resource));
+    if (current.authorizationVersion !== previous) throw forbidden('Project access changed while AI was running.');
+  }
+
   router.get('/ai/status', (_req, res) => {
     res.json({ mode: aiSource(), model: env.aiEnabled ? env.AI_MODEL : null } satisfies AiStatusResponse);
   });
 
   router.post('/projects/:projectId/ai/generate-todos', aiLimiter, trackHandler(async (req, res) => {
-    const ownerId = currentUser(req).id;
-    const { context, body } = await storage.read(async (tx) => {
-      const project = await readOwnedProject(tx, ownerId, req.params.projectId);
+    const actorId = currentUser(req).id;
+    const { context, body, authorizationVersion } = await storage.read(async (tx) => {
+      const { project, authorizationVersion } = await requireProjectPermission(tx, actorId, req.params.projectId, 'aiGenerate');
       const body = parse(generateSchema, req.body);
-      return { context: await readProjectContext(tx, project), body };
+      return { context: await readProjectContext(tx, project), body, authorizationVersion };
     });
     const todos = await generateTodos(context, body.prompt, body.count);
+    await requireUnchangedAccess(actorId, req.params.projectId, 'aiGenerate', authorizationVersion);
     res.json({ todos, source: aiSource() } satisfies GenerateTodosResponse);
   }));
 
   router.post('/projects/:projectId/ai/plan-sprint', aiLimiter, trackHandler(async (req, res) => {
-    const ownerId = currentUser(req).id;
-    const { context, body } = await storage.read(async (tx) => {
-      const project = await readOwnedProject(tx, ownerId, req.params.projectId);
+    const actorId = currentUser(req).id;
+    const { context, body, authorizationVersion } = await storage.read(async (tx) => {
+      const { project, authorizationVersion } = await requireProjectPermission(tx, actorId, req.params.projectId, 'aiPlan');
       const body = parse(planSchema, req.body);
-      return { context: await readProjectContext(tx, project), body };
+      return { context: await readProjectContext(tx, project), body, authorizationVersion };
     });
     const plan = await planSprint(context, body.capacity, body.focus || undefined);
+    await requireUnchangedAccess(actorId, req.params.projectId, 'aiPlan', authorizationVersion);
     res.json({ ...plan, source: aiSource() } satisfies PlanSprintResponse);
   }));
 
   router.post('/sprints/:sprintId/ai/summary', aiLimiter, trackHandler(async (req, res) => {
-    const ownerId = currentUser(req).id;
+    const actorId = currentUser(req).id;
     const sprintId = String(req.params.sprintId);
-    const context = await storage.read((tx) => readSprintContext(tx, ownerId, sprintId));
-    const content = await summarizeSprint(context);
+    const { context, authorizationVersion } = await storage.read(async (tx) => {
+      const projectId = await tx.findSprintProject(sprintId);
+      const { project, authorizationVersion } = await requireProjectPermission(tx, actorId, projectId, 'aiSummary', 'Sprint');
+      return { context: await readSprintContext(tx, project.userId, sprintId), authorizationVersion };
+    });
+    const content = await summarize(context);
     if (invalidStorageText(content)) throw aiError('The AI returned text that cannot be saved.');
     const summary = { content, source: aiSource(), generatedAt: now() };
     const projectId = context.project.id;
 
-    const result = await storage.write({ kind: 'project', ownerId, projectId }, async (tx) => {
-      const owned = await readSummarizableSprint(tx, ownerId, sprintId);
+    const result = await writeAuthorizedProject(storage, actorId, projectId, 'aiSummary', async (tx, { project, authorizationVersion: current }) => {
+      if (current !== authorizationVersion) throw forbidden('Project access changed while AI was running.');
+      const owned = await readSummarizableSprint(tx, project.userId, sprintId);
       if (owned.project.id !== projectId) throw notFound('Sprint');
       const patch = { summary, updatedAt: now() };
       await tx.updateSprint(sprintId, patch);
       const sprint = await readSprintWithStats(tx, { ...owned.sprint, ...patch });
       return { sprint, summary } satisfies SprintSummaryResponse;
-    });
+    }, 'Sprint');
+    await requireUnchangedAccess(actorId, projectId, 'aiSummary', authorizationVersion, 'Sprint');
     res.json(result);
   }));
 
   router.post('/projects/:projectId/ai/chat', aiLimiter, trackHandler(async (req, res) => {
-    const ownerId = currentUser(req).id;
-    const { context, body } = await storage.read(async (tx) => {
-      const project = await readOwnedProject(tx, ownerId, req.params.projectId);
+    const actorId = currentUser(req).id;
+    const operation = req.body?.operation;
+    const permission = operation === 'estimate' ? 'aiEstimate' : operation === 'standup' ? 'aiStandup' : 'aiChat';
+    const { context, body, authorizationVersion } = await storage.read(async (tx) => {
+      const { project, authorizationVersion } = await requireProjectPermission(tx, actorId, req.params.projectId, permission);
       const body = parse(chatSchema, req.body);
-      return { context: await readProjectContext(tx, project), body };
+      return { context: await readProjectContext(tx, project), body, authorizationVersion };
     });
     const content = await chat(context, body.messages);
+    await requireUnchangedAccess(actorId, req.params.projectId, permission, authorizationVersion);
     res.json({ message: { role: 'assistant', content }, source: aiSource() } satisfies ChatResponse);
   }));
 

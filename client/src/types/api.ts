@@ -82,6 +82,30 @@ export interface Project {
 }
 
 /** Project list items and GET /projects/:id include these counters. */
+export type ProjectRole = 'owner' | 'admin' | 'member'
+export type InvitationRole = Exclude<ProjectRole, 'owner'>
+export type InvitationStatus = 'pending' | 'accepted' | 'declined' | 'revoked' | 'expired'
+
+export interface ProjectMemberView {
+  userId: string
+  name: string
+  role: ProjectRole
+  joinedAt: string
+}
+
+export interface ProjectInvitationView {
+  id: string
+  projectId: string
+  email: string
+  role: InvitationRole
+  inviterId: string
+  status: InvitationStatus
+  createdAt: string
+  expiresAt: string
+  resolvedAt: string | null
+}
+export type ProjectListEntry = ProjectWithStats & { role?: ProjectRole }
+
 export interface ProjectWithStats extends Project {
   stats: {
     backlogCount: number; // todos not in any sprint
@@ -316,6 +340,7 @@ export interface ChatMessage {
 }
 
 export interface ChatRequest {
+  operation?: "estimate" | "standup";
   messages: ChatMessage[]; // 1–30 messages, must end with a "user" message
 }
 

@@ -8,7 +8,8 @@ import { notFound } from '../lib/errors.js';
 import { currentUser } from '../middleware/auth.js';
 import { parse } from '../middleware/validate.js';
 import { trackHandler } from '../request-work.js';
-import { readOwnedProject, readOwnedTodo } from '../services/board-read.service.js';
+import { writeAuthorizedProject } from '../services/project-authorization.js';
+import { readAccessibleTodo } from '../services/board-read.service.js';
 import { toTodo } from '../services/board-views.js';
 import {
   assertMovable, assertOpenSprint, moveTodo, nextOrder, renumberList, todoStatusPatch, writeForProjectRecord,
@@ -54,11 +55,10 @@ export function createTodosRouter(storage: Storage) {
   const router = Router();
 
   router.post('/projects/:projectId/todos', trackHandler(async (req, res) => {
-    const ownerId = currentUser(req).id;
+    const actorId = currentUser(req).id;
     const { projectId } = req.params;
     if (typeof projectId !== 'string') throw notFound('Project');
-    const [todo] = await storage.write({ kind: 'project', ownerId, projectId }, async (tx) => {
-      const project = await readOwnedProject(tx, ownerId, projectId);
+    const [todo] = await writeAuthorizedProject(storage, actorId, projectId, 'editTodo', async (tx, { project }) => {
       const body = parse(createTodoSchema, req.body);
       await assertOpenSprint(tx, projectId, body.sprintId);
       return insertTodos(tx, project, [body]);
@@ -67,11 +67,10 @@ export function createTodosRouter(storage: Storage) {
   }));
 
   router.post('/projects/:projectId/todos/bulk', trackHandler(async (req, res) => {
-    const ownerId = currentUser(req).id;
+    const actorId = currentUser(req).id;
     const { projectId } = req.params;
     if (typeof projectId !== 'string') throw notFound('Project');
-    const todos = await storage.write({ kind: 'project', ownerId, projectId }, async (tx) => {
-      const project = await readOwnedProject(tx, ownerId, projectId);
+    const todos = await writeAuthorizedProject(storage, actorId, projectId, 'editTodo', async (tx, { project }) => {
       const body = parse(bulkSchema, req.body);
       for (const [index, todo] of body.todos.entries()) {
         await assertOpenSprint(tx, projectId, todo.sprintId, `todos.${index}.sprintId`);
@@ -82,8 +81,8 @@ export function createTodosRouter(storage: Storage) {
   }));
 
   router.patch('/todos/:todoId', trackHandler(async (req, res) => {
-    const ownerId = currentUser(req).id;
-    const todo = await writeForProjectRecord(storage, ownerId, (tx) => readOwnedTodo(tx, ownerId, req.params.todoId), async (tx, current) => {
+    const actorId = currentUser(req).id;
+    const todo = await writeForProjectRecord(storage, actorId, 'editTodo', (tx) => readAccessibleTodo(tx, actorId, req.params.todoId), async (tx, current) => {
       const { sprintId, status: newStatus, ...fields } = parse(updateTodoSchema, req.body);
       const targetSprint = sprintId === undefined ? current.sprintId : sprintId;
       const targetStatus = newStatus ?? current.status;
@@ -103,8 +102,8 @@ export function createTodosRouter(storage: Storage) {
   }));
 
   router.post('/todos/:todoId/move', trackHandler(async (req, res) => {
-    const ownerId = currentUser(req).id;
-    const todo = await writeForProjectRecord(storage, ownerId, (tx) => readOwnedTodo(tx, ownerId, req.params.todoId), async (tx, current) => {
+    const actorId = currentUser(req).id;
+    const todo = await writeForProjectRecord(storage, actorId, 'editTodo', (tx) => readAccessibleTodo(tx, actorId, req.params.todoId), async (tx, current) => {
       const body = parse(moveSchema, req.body);
       await assertMovable(tx, current);
       const sprintId = body.sprintId === undefined ? current.sprintId : body.sprintId;
@@ -117,8 +116,8 @@ export function createTodosRouter(storage: Storage) {
   }));
 
   router.delete('/todos/:todoId', trackHandler(async (req, res) => {
-    const ownerId = currentUser(req).id;
-    await writeForProjectRecord(storage, ownerId, (tx) => readOwnedTodo(tx, ownerId, req.params.todoId), async (tx, todo) => {
+    const actorId = currentUser(req).id;
+    await writeForProjectRecord(storage, actorId, 'deleteTodo', (tx) => readAccessibleTodo(tx, actorId, req.params.todoId), async (tx, todo) => {
       await tx.deleteTodo(todo.id);
       await renumberList(tx, todo);
     });

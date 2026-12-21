@@ -1,3 +1,4 @@
+import { UsersRound } from "lucide-react"
 import { Link, NavLink, useMatch } from "react-router"
 import {
   Columns3,
@@ -121,6 +122,7 @@ export function Sidebar({ collapsed = false, showToggle = false, onNavigate }: S
               <NavItem to={`/projects/${projectId}/backlog`} icon={ListTodo}  label="Backlog" collapsed={collapsed} onNavigate={onNavigate} />
               <NavItem to={`/projects/${projectId}/board`} icon={Columns3} label="Active Sprint" collapsed={collapsed} onNavigate={onNavigate} />
               <NavItem to={`/projects/${projectId}/sprints`} icon={Layers} label="Sprints" collapsed={collapsed} end={false} onNavigate={onNavigate} />
+              <NavItem to={`/projects/${projectId}/members`} icon={UsersRound} label="Members" collapsed={collapsed} onNavigate={onNavigate} />
             </div>
             <div className="my-3 border-t border-sidebar-border" />
           </>

@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
+import { useRequireProjectPermission } from "@/features/projects/useProjectPermissions"
 import { todosApi } from "@/api/todos"
 import type {CreateTodoRequest, MoveTodoRequest, SprintBoardResponse, Todo, TodoPriority, TodoType, UpdateTodoRequest} from "@/types/api"
 import { useInvalidateWork } from "./useInvalidateWork"
@@ -18,7 +19,7 @@ export const todoKeys = {
     /** Backlog only, with the search and filters applied. */
     backlog: (projectId: string, filters: BacklogFilters) => ["todos", projectId, "backlog", filters] as const,
     /** One todo (details dialog). */
-    detail: (id: string | null) => ["todo", id] as const,
+    detail: (projectId: string, id: string | null) => ["todo", projectId, id] as const,
 }
 
 export function useAllTodos(projectId: string | undefined) {
@@ -45,17 +46,19 @@ export function useBacklogTodos(projectId: string | undefined, filters: BacklogF
 export function useTodo(id: string | null, projectId: string | undefined) {
     const queryClient = useQueryClient()
     return useQuery({
-        queryKey: todoKeys.detail(id),
-        queryFn: ({ signal }) => todosApi.get(id as string, signal),
-        enabled: Boolean(id),
+        queryKey: todoKeys.detail(projectId ?? "", id),
+        queryFn: ({ signal }) => todosApi.get(id ?? "", signal).then((todo) => {
+            if (todo.projectId !== projectId) throw new Error("Todo does not belong to this project.")
+            return todo
+        }),
+        enabled: Boolean(id && projectId),
         initialData: () => {
         if (!projectId) return undefined
 
         const fromList = queryClient.getQueryData<Todo[]>(todoKeys.all(projectId))?.find((t) => t.id === id)
         if (fromList) return fromList
 
-        // The board keys all start with ["sprints", "board"]; the sprint list key ["sprints", projectId] does not match.
-        for (const [, board] of queryClient.getQueriesData<SprintBoardResponse>({ queryKey: ["sprints", "board"] })) {
+        for (const [, board] of queryClient.getQueriesData<SprintBoardResponse>({ queryKey: ["sprints", projectId, "board"] })) {
             const found = board ? TODO_STATUSES.flatMap((status) => board.columns[status]).find((t) => t.id === id) : undefined
             if (found) return found
         }
@@ -67,9 +70,10 @@ export function useTodo(id: string | null, projectId: string | undefined) {
 /* No onError on create/update: the forms show field errors themselves.
    Any caller using mutateAsync must wrap it in try/catch (no unhandled rejections, NFR-2). */
 export function useCreateTodo(projectId: string) {
+    const requirePermission = useRequireProjectPermission(projectId)
     const invalidate = useInvalidateWork()
     return useMutation({
-        mutationFn: (body: CreateTodoRequest) => todosApi.create(projectId, body),
+        mutationFn: (body: CreateTodoRequest) => { requirePermission("editTodo"); return todosApi.create(projectId, body) },
         onSuccess: () => {
         // Fixed id: creating several todos in a row replaces the toast instead of stacking them.
         toast.success("Todo created", { id: "todo-created" })
@@ -80,9 +84,10 @@ export function useCreateTodo(projectId: string) {
 
 /* No onError: the AI dialog that calls this shows the error itself. */
 export function useBulkCreateTodos(projectId: string) {
+    const requirePermission = useRequireProjectPermission(projectId)
     const invalidate = useInvalidateWork()
     return useMutation({
-        mutationFn: (todos: CreateTodoRequest[]) => todosApi.createBulk(projectId, todos),
+        mutationFn: (todos: CreateTodoRequest[]) => { requirePermission("editTodo"); return todosApi.createBulk(projectId, todos) },
         onSuccess: (created) => {
         toast.success(`${created.length} ${created.length === 1 ? "todo" : "todos"} added to the backlog`)
         return invalidate()
@@ -91,9 +96,10 @@ export function useBulkCreateTodos(projectId: string) {
 }
 
 export function useUpdateTodo() {
+    const requirePermission = useRequireProjectPermission()
     const invalidate = useInvalidateWork()
     return useMutation({
-        mutationFn: ({ id, body }: { id: string; body: UpdateTodoRequest }) => todosApi.update(id, body),
+        mutationFn: ({ id, body }: { id: string; body: UpdateTodoRequest }) => { requirePermission("editTodo"); return todosApi.update(id, body) },
         onSuccess: () => {
         toast.success("Todo updated")
         return invalidate()
@@ -102,9 +108,10 @@ export function useUpdateTodo() {
 }
 
 export function useDeleteTodo() {
+    const requirePermission = useRequireProjectPermission()
     const invalidate = useInvalidateWork()
     return useMutation({
-        mutationFn: (id: string) => todosApi.remove(id),
+        mutationFn: (id: string) => { requirePermission("deleteTodo"); return todosApi.remove(id) },
         onSuccess: () => {
         toast.success("Todo deleted")
         return invalidate()
@@ -115,11 +122,12 @@ export function useDeleteTodo() {
 
 /* No success toast here: the caller knows what was moved where ("Moved to Sprint 4"). */
 export function useMoveTodo() {
+    const requirePermission = useRequireProjectPermission()
     const invalidate = useInvalidateWork()
     return useMutation({
         mutationKey: MOVE_MUTATION_KEY,
         scope: MOVE_SCOPE,
-        mutationFn: ({ id, body }: { id: string; body: MoveTodoRequest }) => todosApi.move(id, body),
+        mutationFn: ({ id, body }: { id: string; body: MoveTodoRequest }) => { requirePermission("editTodo"); return todosApi.move(id, body) },
         onSuccess: () => invalidate(),
         onError: (err) => toast.error(err.message),
     })

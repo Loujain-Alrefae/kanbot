@@ -4,15 +4,17 @@ import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { copyFile, readFile, readdir, utimes, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { test } from 'node:test';
+import { test, type TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { initializeJsonStorage, JsonCommitUnknownError, openJsonStorage } from '../db/json-storage.js';
 import { addTodo, assertRecoveryState, crashPhases, imageBytes, newTodo, readRecoveryState } from './json-recovery-fixtures.js';
+import { startChild, waitForChildStartup } from './child-process-fixtures.js';
 import { gate, owner, project, projectScope, registration, testFile, withDeadline } from './storage-fixtures.js';
 
 const hash = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
 
-function runWorker(action: string, directory: string) {
+function runWorker(t: TestContext, action: string, directory: string) {
+  const startup = performance.now();
   const child = fork(fileURLToPath(new URL('./json-recovery-worker.ts', import.meta.url)), [action, directory], {
     execArgv: ['--import', import.meta.resolve('tsx')],
     stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
@@ -20,15 +22,23 @@ function runWorker(action: string, directory: string) {
   });
   const exited = once(child, 'close');
   void exited.catch(() => {});
+  async function receive(phase: string) {
+    const message = await withDeadline(Promise.race([
+      once(child, 'message').then(([value]): unknown => value),
+      exited.then(([code, signal]) => { throw new Error(`Worker exited before ${phase} (${code ?? signal}).`); }),
+    ]));
+    assert.ok(message && typeof message === 'object' && 'phase' in message && 'memory' in message);
+    assert.equal(message.phase, phase);
+    return message;
+  }
   return {
-    child, exited,
-    async receive(phase: string) {
-      const message = await withDeadline(Promise.race([
-        once(child, 'message').then(([value]): unknown => value),
-        exited.then(([code, signal]) => { throw new Error(`Worker exited before ${phase} (${code ?? signal}).`); }),
-      ]));
-      assert.ok(message && typeof message === 'object' && 'phase' in message && 'memory' in message);
-      assert.equal(message.phase, phase);
+    child, exited, receive,
+    async start(phase: string) {
+      await waitForChildStartup(child, exited);
+      const operation = performance.now();
+      const [message] = await Promise.all([receive(phase), startChild(child)]);
+      t.diagnostic(JSON.stringify({ action, pid: child.pid, phase,
+        startupMs: Math.round(operation - startup), operationMs: Math.round(performance.now() - operation) }));
       return message;
     },
     async stop() {
@@ -62,9 +72,9 @@ for (const phase of crashPhases) {
       : phase === 'partial-write' ? next.subarray(0, 17) : phase === 'before-rename' ? next : undefined;
     await writeFile(file, previous, { flag: 'wx' });
 
-    const crashing = runWorker(phase, directory);
+    const crashing = runWorker(t, phase, directory);
     try {
-      const message = await crashing.receive(phase);
+      const message = await crashing.start(phase);
       assert.ok('acknowledged' in message);
       assert.equal(message.acknowledged, phase === 'after-result');
       assertRecoveryState(message.memory, phase === 'after-result' ? titles : []);
@@ -82,10 +92,10 @@ for (const phase of crashPhases) {
     assert.equal(remnants.length, expectedTemporary === undefined ? 0 : 1);
     if (expectedTemporary !== undefined) assert.deepEqual(remnants[0]?.bytes, expectedTemporary);
 
-    const reopened = runWorker('recover', directory);
+    const reopened = runWorker(t, 'recover', directory);
     try {
       assert.notEqual(reopened.child.pid, crashing.child.pid);
-      const opened = await reopened.receive('opened');
+      const opened = await reopened.start('opened');
       assertRecoveryState(opened.memory, titles);
       await assertImage(file, expected);
       assert.deepEqual(await temporaryImages(directory), remnants);

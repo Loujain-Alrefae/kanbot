@@ -1,3 +1,4 @@
+import { useProjectPermissions } from "@/features/projects/useProjectPermissions"
 import { useState } from "react"
 import { ChevronDown } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -30,6 +31,7 @@ export function SprintSection({
     const headingId = `sprint-${sprint.id}-heading`
     const listId = `sprint-${sprint.id}-list`
     const reasonId = `sprint-${sprint.id}-start-reason`
+    const { can } = useProjectPermissions(sprint.projectId)
     const blocked = activeSprint !== undefined
 
   return (
@@ -65,7 +67,7 @@ export function SprintSection({
             {formatDateRange(sprint.startDate, sprint.endDate)} · {summarizeTodos(todos)}
             </span>
 
-            <div className="flex w-full flex-wrap items-center gap-2 @lg:ml-auto @lg:w-auto">
+            {can("sprint") && <div className="flex w-full flex-wrap items-center gap-2 @lg:ml-auto @lg:w-auto">
             {blocked && (
                 <span id={reasonId} className="w-full text-xs text-muted-foreground @lg:w-auto">
                 {activeSprint.name} is already active
@@ -93,7 +95,7 @@ export function SprintSection({
             >
                 Start sprint
             </Button>
-            </div>
+            </div>}
         </header>
 
         <div id={listId} hidden={!expanded}>

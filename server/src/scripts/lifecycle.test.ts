@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { fork } from 'node:child_process';
 import { once } from 'node:events';
 import { readFile, writeFile } from 'node:fs/promises';
 import { createServer, request, type Server, type ServerResponse } from 'node:http';
@@ -9,7 +9,8 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { openJsonStorage } from '../db/json-storage.js';
 import { runApplication } from '../http-lifecycle.js';
-import { gate, owner, project, sprint, testFile, withDeadline } from './storage-fixtures.js';
+import { startChild, waitForChildStartup } from './child-process-fixtures.js';
+import { gate, owner, project, sprint, testFile, todo, withDeadline } from './storage-fixtures.js';
 
 const loopback = '127.0.0.1';
 const ephemeral = { host: loopback, port: 0 };
@@ -35,7 +36,7 @@ test('unified application composition and lifecycle', async (t) => {
   const fixture = await testFile(t);
   const iteration = sprint('Ready', { status: 'active' });
   await writeFile(fixture.file, JSON.stringify({
-    users: [owner], projects: [project], sprints: [iteration], todos: [],
+    users: [owner], projects: [project], sprints: [iteration], todos: [todo('Estimate fixture task', { sprintId: iteration.id, storyPoints: 3 })],
   }), { flag: 'wx' });
 
   // The actual AI route awaits a local test endpoint. Neither .env nor a real
@@ -142,11 +143,11 @@ test('unified application composition and lifecycle', async (t) => {
     assert.equal(closes, 1);
   });
 
-  await t.test('port conflict cleans the initialized app and its CLI exits nonzero without a readiness banner', async () => {
+  await t.test('port conflict cleans the initialized app and its CLI exits nonzero without a readiness banner', async (conflict) => {
     const blocker = createServer();
     blocker.listen(0);
     await withDeadline(once(blocker, 'listening'));
-    t.after(() => close(blocker));
+    conflict.after(() => close(blocker));
     const occupiedPort = port(blocker);
     let closes = 0;
     const runtime = runApplication(async () => {
@@ -160,17 +161,26 @@ test('unified application composition and lifecycle', async (t) => {
     await assert.rejects(runtime.shutdown(), { code: 'EADDRINUSE' });
     assert.equal(closes, 1);
 
-    const child = spawn(process.execPath, ['--import', import.meta.resolve('tsx'),
-      fileURLToPath(new URL('../index.ts', import.meta.url))], {
+    const compiled = import.meta.url.endsWith('.js');
+    const entry = fileURLToPath(new URL(compiled ? '../index.js' : '../index.ts', import.meta.url));
+    const preload = new URL(compiled ? './lifecycle-cli-preload.js' : './lifecycle-cli-preload.ts', import.meta.url).href;
+    const startup = performance.now();
+    const child = fork(entry, [], {
+      execArgv: [...(compiled ? [] : ['--import', import.meta.resolve('tsx')]), '--import', preload],
       env: { ...process.env, PORT: String(occupiedPort) },
-      stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true,
+      stdio: ['ignore', 'pipe', 'pipe', 'ipc'], windowsHide: true,
     });
     const exited = once(child, 'close');
     let output = '';
-    child.stdout.on('data', (data) => { output += String(data); });
-    child.stderr.on('data', (data) => { output += String(data); });
+    child.stdout!.on('data', (data) => { output += String(data); });
+    child.stderr!.on('data', (data) => { output += String(data); });
     try {
-      assert.deepEqual(await withDeadline(exited), [1, null]);
+      await waitForChildStartup(child, exited);
+      const operation = performance.now();
+      const [status] = await Promise.all([withDeadline(exited), startChild(child)]);
+      assert.deepEqual(status, [1, null]);
+      conflict.diagnostic(JSON.stringify({ pid: child.pid, port: occupiedPort,
+        startupMs: Math.round(operation - startup), operationMs: Math.round(performance.now() - operation) }));
     } finally {
       if (child.exitCode === null && child.signalCode === null) child.kill();
       await withDeadline(exited);

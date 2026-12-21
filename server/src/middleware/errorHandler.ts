@@ -20,6 +20,8 @@ export const errorHandler: ErrorRequestHandler = (err, _req, res, _next) => {
   }
   if (err instanceof StorageError && err.code === 'COMMIT_UNKNOWN') {
     console.error('Storage COMMIT_UNKNOWN: reconcile the target and retained evidence before enabling writes.');
+  } else if (process.env.NODE_ENV === 'production') {
+    console.error('Unhandled request error.');
   } else {
     console.error(err);
   }

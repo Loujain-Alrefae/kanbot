@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { DatabaseError, type PoolClient } from 'pg';
 import type { Data } from '../records.js';
 import { readPostgresTestConfig, testDatabaseMarker, testDatabaseName } from '../postgres/config.js';
-import { migrateTestSchema, readMigrations } from '../postgres/migrate.js';
+import { migrateTestSchema, readInitialMigration } from '../postgres/migrate.js';
 import { createPostgresPool, withPostgresClient } from '../postgres/pool.js';
 import { verifyPostgresReadiness } from '../postgres/readiness.js';
 import { isOwnedPostgresTestSchema, retainOwnedPostgresTestSchema, withPostgresTestSchema, type PostgresTestSchema } from '../postgres/test-database.js';
@@ -124,7 +124,7 @@ export async function withSyntheticMigration<T>(run: (session: {
   let applicationReady = false;
   try {
     return await withPostgresTestSchema(control, config, async (target) => {
-      await migrateTestSchema(target, await readMigrations());
+      await migrateTestSchema(target, await readInitialMigration());
       const directory = await mkdtemp(join(parent, 'kanbot-b4-synthetic-'));
       const journal = join(directory, 'attempt.json');
       let unknown = false;

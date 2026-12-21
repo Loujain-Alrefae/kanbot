@@ -1,8 +1,10 @@
-import { Link } from "react-router"
+import { Link, useSearchParams } from "react-router"
 import { AuthLayout } from "../components/AuthLayout"
+import { authLink } from "../lib/destination"
 import { LoginForm } from "../components/LoginForm"
 
 export function LoginPage() {
+  const [params] = useSearchParams()
   return (
     <AuthLayout
       title="Welcome back"
@@ -10,7 +12,7 @@ export function LoginPage() {
       footer={
         <>
           No account?{" "}
-          <Link to="/register" className="font-medium text-foreground underline underline-offset-4">
+          <Link to={authLink("/register", params.get("redirect"))} className="font-medium text-foreground underline underline-offset-4">
             Create one
           </Link>
         </>

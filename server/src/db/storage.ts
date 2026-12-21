@@ -1,9 +1,14 @@
 import type { ProjectRecord, SprintRecord, TodoRecord, UserRecord } from './records.js';
+import type { RegistrationChallengeRow } from './registration-challenge.js';
+import type { EmailVerificationRow } from './email-verification.js';
+
+import type { InvitationDelivery, InvitationResolution, InvitedRole, ProjectInvitation, ProjectMember } from './project-team.js';
 
 export type Snapshot<T> = T extends object ? { readonly [K in keyof T]: Snapshot<T[K]> } : T;
 
 export type WriteScope =
-  | { readonly kind: 'registration'; readonly email: string }
+  | { readonly kind: 'registration'; readonly email: string; readonly emailVerification?: true; readonly emailRegistration?: true }
+  | { readonly kind: 'email'; readonly userId?: string }
   | { readonly kind: 'owner'; readonly ownerId: string; readonly projectId?: string }
   | { readonly kind: 'project'; readonly ownerId: string; readonly projectId: string };
 
@@ -18,6 +23,23 @@ export interface TodoOrderOptions {
 }
 
 export interface ReadTx {
+  findProject(id: string): Promise<Snapshot<ProjectRecord> | undefined>;
+  findTodoProject(id: string): Promise<string | undefined>;
+  findSprintProject(id: string): Promise<string | undefined>;
+  findProjectMember(projectId: string, userId: string): Promise<ProjectMember | undefined>;
+  listProjectMembers(projectId: string): Promise<ProjectMember[]>;
+  listMemberProjectIds(userId: string): Promise<string[]>;
+  findInvitation(id: string): Promise<ProjectInvitation | undefined>;
+  findInvitationByHash(hash: string): Promise<ProjectInvitation | undefined>;
+  listProjectInvitations(projectId: string): Promise<ProjectInvitation[]>;
+  listClaimedInvitations(userId: string): Promise<ProjectInvitation[]>;
+  findInvitationDelivery(id: string): Promise<InvitationDelivery | undefined>;
+  findDueInvitationDelivery(now: number): Promise<InvitationDelivery | undefined>;
+  findRegistration(email: string): Promise<RegistrationChallengeRow | undefined>;
+  findDueRegistration(now: number): Promise<RegistrationChallengeRow | undefined>;
+  registrationEmailExists(email: string): Promise<boolean>;
+  findEmailVerification(userId: string): Promise<EmailVerificationRow | undefined>;
+  findDueEmailVerification(now: number): Promise<EmailVerificationRow | undefined>;
   findUserById(id: string): Promise<Snapshot<UserRecord> | undefined>;
   findUserByEmail(email: string): Promise<Snapshot<UserRecord> | undefined>;
   findOwnedProject(ownerId: string, projectId: string): Promise<Snapshot<ProjectRecord> | undefined>;
@@ -36,6 +58,14 @@ export interface ReadTx {
 }
 
 export interface WriteTx extends ReadTx {
+  addProjectMember(row: ProjectMember): Promise<void>;
+  setProjectMemberRole(projectId: string, userId: string, role: InvitedRole): Promise<void>;
+  removeProjectMember(projectId: string, userId: string): Promise<void>;
+  insertInvitation(row: ProjectInvitation): Promise<void>;
+  resolveInvitation(projectId: string, id: string, patch: InvitationResolution): Promise<void>;
+  saveInvitationDelivery(row: InvitationDelivery): Promise<void>;
+  saveRegistration(row: RegistrationChallengeRow): Promise<void>;
+  saveEmailVerification(row: EmailVerificationRow): Promise<void>;
   insertUser(user: UserRecord): Promise<void>;
   insertProject(project: ProjectRecord): Promise<void>;
   updateProject(id: string, changes: ProjectPatch): Promise<boolean>;

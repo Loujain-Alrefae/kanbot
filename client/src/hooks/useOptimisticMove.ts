@@ -1,6 +1,8 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import type { QueryKey } from "@tanstack/react-query"
+import { useAuthStore } from "@/store/auth.store"
 import { toast } from "sonner"
+import { useRequireProjectPermission } from "@/features/projects/useProjectPermissions"
 import { todosApi } from "@/api/todos"
 import type { MoveTodoRequest } from "@/types/api"
 import { useInvalidateWork } from "./useInvalidateWork"
@@ -28,25 +30,33 @@ interface OptimisticMoveOptions<TCache> {
  * The screen changes immediately; the request follows; if it fails the screen goes back.
  */
 export function useOptimisticMove<TCache>({ queryKey, apply, failureMessage }: OptimisticMoveOptions<TCache>) {
+    const requirePermission = useRequireProjectPermission()
     const queryClient = useQueryClient()
     const invalidate = useInvalidateWork()
+    const version = useAuthStore((state) => state.sessionVersion)
 
     return useMutation({
         mutationKey: MOVE_MUTATION_KEY,
         scope: MOVE_SCOPE, // moves with the same scope run one at a time, in the order they were made
-        mutationFn: ({ id, body }: MoveVariables) => todosApi.move(id, body),
+        mutationFn: ({ id, body }: MoveVariables) => { requirePermission("editTodo"); return todosApi.move(id, body) },
 
         // Runs BEFORE the request, immediately.
         onMutate: async (move) => {
+        requirePermission("editTodo")
         // A refetch already in flight would land later and overwrite the change we are about to make.
         await queryClient.cancelQueries({ queryKey })
+        requirePermission("editTodo")
         const previous = queryClient.getQueryData<TCache>(queryKey) // our way back if the request fails
         if (previous !== undefined) queryClient.setQueryData<TCache>(queryKey, apply(previous, move))
-        return { previous }
+        const query = queryClient.getQueryCache().find({ queryKey, exact: true })
+        return { previous, query }
         },
 
         onError: (error, _move, context) => {
-        if (context?.previous !== undefined) queryClient.setQueryData<TCache>(queryKey, context.previous)
+        if (useAuthStore.getState().sessionVersion !== version) return
+        if (context?.previous !== undefined && context.query === queryClient.getQueryCache().find({ queryKey, exact: true })) {
+            queryClient.setQueryData<TCache>(queryKey, context.previous)
+        }
         toast.error(failureMessage, { description: error.message })
         },
 
@@ -54,6 +64,7 @@ export function useOptimisticMove<TCache>({ queryKey, apply, failureMessage }: O
         onSettled: async () => {
         // While this mutation runs it is counted too, so "1" means "no other move is waiting behind me".
         // Refetching earlier would replace the optimistic state of the moves still queued.
+        if (useAuthStore.getState().sessionVersion !== version) return
         if (queryClient.isMutating({ mutationKey: MOVE_MUTATION_KEY }) === 1) await invalidate()
         },
     })

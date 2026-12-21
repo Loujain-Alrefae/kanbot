@@ -217,7 +217,10 @@ export async function summarizeSprint({ project, sprint, todos }: SprintContext)
   const stats = sprint.completedStats ?? { ...statsFor(todos), carriedOver: 0 };
   const done = todos.filter((t) => t.status === 'done');
   const open = todos.filter((t) => t.status !== 'done');
-  const pct = stats.totalPoints ? Math.round((stats.donePoints / stats.totalPoints) * 100) : 0;
+  if (!stats.totalTodos || !stats.totalPoints) {
+    return `## ${sprint.name} summary\n\nThere is not enough sprint activity to evaluate performance.`;
+  }
+  const pct = Math.round((stats.donePoints / stats.totalPoints) * 100);
 
   if (!env.aiEnabled) {
     const list = (items: Snapshot<TodoRecord[]>, empty: string) => (items.length ? items.map((t) => `- **${t.key}** ${t.title}`).join('\n') : empty);
@@ -228,8 +231,8 @@ export async function summarizeSprint({ project, sprint, todos }: SprintContext)
           : 'Everything planned was finished. 🎉'
         : list(open, 'Nothing left. 🎉');
     const suggestions = [
-      pct < 70 && '- The sprint was over-committed. Plan fewer points next time.',
-      pct >= 100 && '- You finished everything: try a slightly higher capacity next sprint.',
+      sprint.status === 'completed' && pct < 70 && '- Review why planned work was carried over before setting the next sprint capacity.',
+      sprint.status === 'completed' && pct >= 100 && '- You finished everything: try a slightly higher capacity next sprint.',
       open.some((t) => t.status === 'in_review') && '- Several todos are stuck in review. Review them earlier in the sprint.',
       todos.some((t) => t.storyPoints === null) && '- Some todos had no story points. Estimate everything during planning.',
       '- Keep todos small (≤ 5 points) so progress is visible every day.',
@@ -256,7 +259,7 @@ export async function summarizeSprint({ project, sprint, todos }: SprintContext)
         content:
           'You are an agile coach writing a short sprint summary for a developer. Use Markdown with exactly these sections: ' +
           '"### Highlights", "### Not finished", "### Suggestions". Start with one sentence on whether the goal was met. ' +
-          'Be concrete and encouraging, under 200 words. Mention todo keys like KAN-12.',
+          'Be concrete and encouraging, under 200 words. Mention todo keys like KAN-12. Do not infer over-commitment from a completion percentage alone.',
       },
       {
         role: 'user',
@@ -298,6 +301,21 @@ export async function chat(context: ProjectContext, messages: ChatMessage[]): Pr
 
 function mockChat({ active, backlog }: ProjectContext, question: string): string {
   const q = question.toLowerCase();
+  if (q.startsWith('estimate the story points for this todo.')) {
+    return 'Estimate: 3\nTreat this as a starting point and review the scope before saving.';
+  }
+  if (q.startsWith('write my daily stand-up')) {
+    if (!active) return 'There is no active sprint right now.';
+    const recent = Date.now() - 24 * 60 * 60 * 1000;
+    const { todos } = active;
+    const labels = (items: typeof todos, empty: string) =>
+      items.slice(0, 10).map((todo) => `${todo.key} ${todo.title}`).join(', ') || empty;
+    return [
+      `**Yesterday:** ${labels(todos.filter((todo) => todo.completedAt && Date.parse(todo.completedAt) >= recent), 'No recent completions.')}`,
+      `**Today:** ${labels(todos.filter((todo) => todo.status === 'in_progress' || todo.status === 'in_review'), 'No work is in progress or review.')}`,
+      '**Blockers:** None recorded.',
+    ].join('\n\n');
+  }
 
   if (/\b(create|add|generate|new)\b.*\b(todo|task|story|stories|tasks|todos)\b/.test(q)) {
     return 'I can draft todos for you! Click **Create todos**, describe the feature, and I will suggest a list you can review before saving.';

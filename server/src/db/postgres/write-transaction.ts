@@ -2,7 +2,7 @@ import { DatabaseError, type PoolClient } from 'pg';
 import { StorageError, type StorageErrorCode, type WriteScope } from '../storage.js';
 
 // These two-int namespaces are disjoint from each other and the test harness's bigint lock.
-const namespace = { registration: 19031, owner: 19032, project: 19033 };
+const namespace = { registration: 19031, owner: 19032, project: 19033, email: 19034 };
 
 async function lockScope(client: PoolClient, schema: string, scope: WriteScope) {
   const lock = (kind: keyof typeof namespace, key: string) =>
@@ -10,6 +10,11 @@ async function lockScope(client: PoolClient, schema: string, scope: WriteScope) 
       [namespace[kind], `${schema}:${key}`]);
   if (scope.kind === 'registration') {
     await lock('registration', scope.email);
+    if (scope.emailVerification) await lock('email', 'verification');
+    return;
+  }
+  if (scope.kind === 'email') {
+    await lock('email', 'verification');
     return;
   }
   if (scope.kind === 'owner') await lock('owner', scope.ownerId);

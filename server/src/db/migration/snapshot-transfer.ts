@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import { join } from 'node:path';
 import { DatabaseError, type PoolClient } from 'pg';
-import { migrationManifest, readMigrations } from '../postgres/migrate.js';
+import { migrationManifest, readInitialMigration } from '../postgres/migrate.js';
 import { createPostgresPool, withPostgresClient } from '../postgres/pool.js';
 import type { PostgresConfig } from '../postgres/config.js';
 import type { Data } from '../records.js';
@@ -61,7 +61,7 @@ export function createSnapshotTransfer({
 
   async function identify(client: PoolClient): Promise<DestinationProof> {
     await assertIdentity(client);
-    const expected = migrationManifest(await readMigrations());
+    const expected = migrationManifest(await readInitialMigration());
     const { rows } = await client.query<{ databaseOid: string; schemaOid: string }>(
       'SELECT d.oid::text AS "databaseOid", n.oid::text AS "schemaOid" FROM pg_database d CROSS JOIN pg_namespace n WHERE d.datname=$1 AND n.nspname=$2',
       [database, schema],

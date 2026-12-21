@@ -8,7 +8,8 @@ import { badRequest, conflict, notFound } from '../lib/errors.js';
 import { currentUser } from '../middleware/auth.js';
 import { parse } from '../middleware/validate.js';
 import { trackHandler } from '../request-work.js';
-import { readOwnedProject, readOwnedSprint, readSprintWithStats } from '../services/board-read.service.js';
+import { writeAuthorizedProject } from '../services/project-authorization.js';
+import { readAccessibleSprint, readSprintWithStats } from '../services/board-read.service.js';
 import { statsFor } from '../services/board-views.js';
 import { moveTodo, renumberList, writeForProjectRecord } from '../services/board-write.service.js';
 import { dateOnly } from './schemas.js';
@@ -39,11 +40,10 @@ export function createSprintsRouter(storage: Storage) {
   const router = Router();
 
   router.post('/projects/:projectId/sprints', trackHandler(async (req, res) => {
-    const ownerId = currentUser(req).id;
+    const actorId = currentUser(req).id;
     const { projectId } = req.params;
     if (typeof projectId !== 'string') throw notFound('Project');
-    const sprint = await storage.write({ kind: 'project', ownerId, projectId }, async (tx) => {
-      const project = await readOwnedProject(tx, ownerId, projectId);
+    const sprint = await writeAuthorizedProject(storage, actorId, projectId, 'sprint', async (tx, { project }) => {
       const body = parse(createSchema, req.body);
       assertDates(body.startDate, body.endDate);
       for (const [index, id] of body.todoIds.entries()) {
@@ -71,8 +71,8 @@ export function createSprintsRouter(storage: Storage) {
   }));
 
   router.patch('/sprints/:sprintId', trackHandler(async (req, res) => {
-    const ownerId = currentUser(req).id;
-    const sprint = await writeForProjectRecord(storage, ownerId, (tx) => readOwnedSprint(tx, ownerId, req.params.sprintId), async (tx, current) => {
+    const actorId = currentUser(req).id;
+    const sprint = await writeForProjectRecord(storage, actorId, 'sprint', (tx) => readAccessibleSprint(tx, actorId, req.params.sprintId), async (tx, current) => {
       const body = parse(updateSchema, req.body);
       assertDates(body.startDate === undefined ? current.startDate : body.startDate,
         body.endDate === undefined ? current.endDate : body.endDate);
@@ -85,8 +85,8 @@ export function createSprintsRouter(storage: Storage) {
   }));
 
   router.delete('/sprints/:sprintId', trackHandler(async (req, res) => {
-    const ownerId = currentUser(req).id;
-    await writeForProjectRecord(storage, ownerId, (tx) => readOwnedSprint(tx, ownerId, req.params.sprintId), async (tx, sprint) => {
+    const actorId = currentUser(req).id;
+    await writeForProjectRecord(storage, actorId, 'sprint', (tx) => readAccessibleSprint(tx, actorId, req.params.sprintId), async (tx, sprint) => {
       if (sprint.status !== 'planned') throw conflict('Only planned sprints can be deleted.');
       for (const todo of await tx.listOrderedTodos(sprint.projectId, sprint.id)) {
         await moveTodo(tx, todo, { sprintId: null, status: todo.status, position: Number.MAX_SAFE_INTEGER });
@@ -97,8 +97,8 @@ export function createSprintsRouter(storage: Storage) {
   }));
 
   router.post('/sprints/:sprintId/start', trackHandler(async (req, res) => {
-    const ownerId = currentUser(req).id;
-    const sprint = await writeForProjectRecord(storage, ownerId, (tx) => readOwnedSprint(tx, ownerId, req.params.sprintId), async (tx, current) => {
+    const actorId = currentUser(req).id;
+    const sprint = await writeForProjectRecord(storage, actorId, 'sprint', (tx) => readAccessibleSprint(tx, actorId, req.params.sprintId), async (tx, current) => {
       const body = parse(startSchema, req.body ?? {});
       if (current.status !== 'planned') throw conflict('Only planned sprints can be started.');
       const active = await tx.findActiveSprint(current.projectId);
@@ -115,8 +115,8 @@ export function createSprintsRouter(storage: Storage) {
   }));
 
   router.post('/sprints/:sprintId/complete', trackHandler(async (req, res) => {
-    const ownerId = currentUser(req).id;
-    const sprint = await writeForProjectRecord(storage, ownerId, (tx) => readOwnedSprint(tx, ownerId, req.params.sprintId), async (tx, current) => {
+    const actorId = currentUser(req).id;
+    const sprint = await writeForProjectRecord(storage, actorId, 'sprint', (tx) => readAccessibleSprint(tx, actorId, req.params.sprintId), async (tx, current) => {
       const body = parse(completeSchema, req.body ?? {});
       if (current.status !== 'active') throw conflict('Only the active sprint can be completed.');
       let target: string | null = null;

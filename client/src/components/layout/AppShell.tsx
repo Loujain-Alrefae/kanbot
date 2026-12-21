@@ -3,7 +3,7 @@ import { Outlet } from "react-router"
 import { Menu } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet"
-import { AiHost } from "@/features/ai/components/AiHost"
+import { EmailVerificationNotice } from "@/features/auth/components/EmailVerificationNotice"
 import { useSidebarStore } from "@/store/sidebar.store"
 import { cn } from "@/lib/utils"
 import icon from "@/assets/kanbot-icon.svg"
@@ -46,6 +46,7 @@ export function AppShell() {
                 <ThemeToggle variant="outline" className="size-10" />
                 </div>
                 
+            <EmailVerificationNotice />
             <main className="min-w-0 flex-1">
             <Outlet />
             </main>
@@ -58,8 +59,6 @@ export function AppShell() {
             </SheetContent>
         </Sheet>
 
-        {/* The AI drawer and dialogs live here once; any button in any page opens them through the store. */}
-        <AiHost />
         <Hotkeys />
         </div>
     )

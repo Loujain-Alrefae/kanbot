@@ -1,6 +1,10 @@
-import type { Data, ProjectRecord, SprintRecord, TodoRecord } from './records.js';
+import { randomUUID } from 'node:crypto';
+import { invitationDeliveryRow, invitationRow, invitationWorkDue, memberRow, type ProjectMember } from './project-team.js';
+import type { JsonData as Data, ProjectRecord, SprintRecord, TodoRecord } from './records.js';
 import { StorageError, type ReadTx, type WriteScope, type WriteTx } from './storage.js';
 import { assertStorageText } from './storage-text.js';
+import { normalizeEmail, parseRegistrationChallenge, registrationWorkDue, requireRegistrationScope } from './registration-challenge.js';
+import { emailWorkDue, parseEmailVerification, requireEmailWriteScope } from './email-verification.js';
 
 const projectFields = ['name', 'key', 'description', 'nextTodoNumber', 'nextSprintNumber', 'updatedAt'] as const;
 const sprintFields = ['name', 'goal', 'startDate', 'endDate', 'status', 'startedAt', 'completedAt', 'completedStats', 'summary', 'updatedAt'] as const;
@@ -28,6 +32,10 @@ function remove<T extends { id: string }>(rows: T[], id: string) {
 
 type Perform = <T>(operation: () => T) => Promise<T>;
 
+function members(data: Data): ProjectMember[] {
+  return data.projectMembers ?? data.projects.map(({ id, userId, createdAt }) => ({ projectId: id, userId, joinedAt: createdAt, role: 'owner' as const }));
+}
+
 function readOperations(data: Data, perform: Perform): ReadTx {
   function read<T>(params: unknown, lookup: () => T) {
     return perform(() => {
@@ -39,6 +47,23 @@ function readOperations(data: Data, perform: Perform): ReadTx {
     data.projects.find((project) => project.id === projectId && project.userId === ownerId);
 
   return {
+    findProject: (id) => read(id, () => data.projects.find((row) => row.id === id)),
+    findTodoProject: (id) => read(id, () => data.todos.find((row) => row.id === id)?.projectId),
+    findSprintProject: (id) => read(id, () => data.sprints.find((row) => row.id === id)?.projectId),
+    findProjectMember: (projectId, userId) => read([projectId, userId], () => members(data).find((row) => row.projectId === projectId && row.userId === userId)),
+    listProjectMembers: (projectId) => read(projectId, () => members(data).filter((row) => row.projectId === projectId)),
+    listMemberProjectIds: (userId) => read(userId, () => members(data).filter((row) => row.userId === userId && row.role !== 'owner').map((row) => row.projectId)),
+    findInvitation: (id) => read(id, () => data.projectInvitations?.find((row) => row.id === id)),
+    findInvitationByHash: (hash) => read(hash, () => data.projectInvitations?.find((row) => row.tokenHash === hash)),
+    listProjectInvitations: (id) => read(id, () => (data.projectInvitations ?? []).filter((row) => row.projectId === id)),
+    listClaimedInvitations: (id) => read(id, () => (data.projectInvitations ?? []).filter((row) => row.claimantId === id)),
+    findInvitationDelivery: (id) => read(id, () => data.invitationDeliveries?.find((row) => row.invitation_id === id)),
+    findDueInvitationDelivery: (now) => read(now, () => data.invitationDeliveries?.find((row) => invitationWorkDue(row, now))),
+    findRegistration: (email) => read(email, () => data.registrationChallenges?.find((row) => row.email === email)),
+    findDueRegistration: (now) => read(now, () => data.registrationChallenges?.find((row) => registrationWorkDue(row, now))),
+    registrationEmailExists: (email) => read(email, () => data.users.some((user) => normalizeEmail(user.email) === email)),
+    findEmailVerification: (id) => read(id, () => data.emailVerifications?.find((row) => row.user_id === id)),
+    findDueEmailVerification: (now) => read(now, () => data.emailVerifications?.find((row) => emailWorkDue(row, now))),
     findUserById: (id) => read(id, () => data.users.find((user) => user.id === id)),
     findUserByEmail: (email) => read(email, () => data.users.find((user) => user.email === email)),
     findOwnedProject: (ownerId, id) => read([ownerId, id], () => ownedProject(ownerId, id)),
@@ -78,7 +103,7 @@ function writeOperations(data: Data, scope: WriteScope, perform: Perform): Omit<
   }
 
   function requireProject(id: string) {
-    if (scope.kind === 'registration' || scope.projectId !== id) {
+    if (scope.kind === 'registration' || scope.kind === 'email' || scope.projectId !== id) {
       throw new StorageError('WRITE_SCOPE', 'This operation requires the matching project write scope.');
     }
     const project = data.projects.find((row) => row.id === id && row.userId === scope.ownerId);
@@ -106,6 +131,80 @@ function writeOperations(data: Data, scope: WriteScope, perform: Perform): Omit<
   }
 
   return {
+    addProjectMember: (input) => perform(() => {
+      const row = memberRow.parse(input);
+      requireProject(row.projectId);
+      const rows = data.projectMembers ??= members(data);
+      if (row.role === 'owner' || rows.some((current) => current.projectId === row.projectId && current.userId === row.userId)) {
+        throw new StorageError('INVALID_RELATION', 'Invalid project membership.');
+      }
+      rows.push({ ...row, revision: randomUUID() });
+    }),
+    setProjectMemberRole: (projectId, userId, role) => perform(() => {
+      requireProject(projectId);
+      const row = data.projectMembers?.find((row) => row.projectId === projectId && row.userId === userId && row.role !== 'owner');
+      if (!row) throw new StorageError('INVALID_RELATION', 'Project member not found.');
+      if (row.role !== role) {
+        row.role = role;
+        row.revision = randomUUID();
+      }
+    }),
+    removeProjectMember: (projectId, userId) => perform(() => {
+      requireProject(projectId);
+      const index = data.projectMembers?.findIndex((row) => row.projectId === projectId && row.userId === userId && row.role !== 'owner') ?? -1;
+      if (index < 0) throw new StorageError('INVALID_RELATION', 'Project member not found.');
+      data.projectMembers!.splice(index, 1);
+    }),
+    insertInvitation: (input) => perform(() => {
+      const row = invitationRow.parse(input);
+      requireProject(row.projectId);
+      insert(data.projectInvitations ??= [], row);
+    }),
+    resolveInvitation: (projectId, id, patch) => perform(() => {
+      requireProject(projectId);
+      const row = data.projectInvitations?.find((row) => row.projectId === projectId && row.id === id && row.status === 'pending');
+      if (!row) throw new StorageError('INVALID_RELATION', 'Pending invitation not found.');
+      Object.assign(row, invitationRow.parse({ ...row, ...patch }));
+    }),
+    saveInvitationDelivery: (input) => perform(() => {
+      const row = invitationDeliveryRow.parse(input);
+      requireProject(row.project_id);
+      const rows = data.invitationDeliveries ??= [];
+      const index = rows.findIndex((current) => current.invitation_id === row.invitation_id);
+      if (index < 0) rows.push(row);
+      else rows[index] = row;
+    }),
+    saveRegistration: (input) => {
+      const snapshot = structuredClone(input);
+      return perform(() => {
+        const row = parseRegistrationChallenge(snapshot);
+        requireRegistrationScope(scope, row.email);
+        const rows = data.registrationChallenges ??= [];
+        if (row.token_hash !== null && rows.some((current) => current.email !== row.email && current.token_hash === row.token_hash)) {
+          throw new StorageError('DUPLICATE_ID', 'Registration digest is already in use.');
+        }
+        const index = rows.findIndex(({ email }) => email === row.email);
+        if (index < 0) rows.push(row);
+        else rows[index] = row;
+      });
+    },
+    saveEmailVerification: (input) => {
+      const snapshot = structuredClone(input);
+      return perform(() => {
+        const row = parseEmailVerification(snapshot);
+        requireEmailWriteScope(scope, row);
+        if (!data.users.some((user) => user.id === row.user_id && user.email === row.email)) {
+          throw new StorageError('INVALID_RELATION', 'Verification account does not match.');
+        }
+        const rows = data.emailVerifications ??= [];
+        if (row.token_hash !== null && rows.some((current) => current.user_id !== row.user_id && current.token_hash === row.token_hash)) {
+          throw new StorageError('DUPLICATE_ID', 'Verification digest is already in use.');
+        }
+        const index = rows.findIndex(({ user_id }) => user_id === row.user_id);
+        if (index < 0) rows.push(row);
+        else rows[index] = row;
+      });
+    },
     insertUser: (user) => perform(() => {
       assertStorageText(user);
       if (scope.kind !== 'registration' || scope.email !== user.email) {
@@ -123,7 +222,9 @@ function writeOperations(data: Data, scope: WriteScope, perform: Perform): Omit<
         throw new StorageError('INVALID_RELATION', 'Project owner does not exist.');
       }
       assertUniqueKey(project.userId, project.key);
+      const rows = data.projectMembers ??= members(data);
       insert(data.projects, project);
+      rows.push({ projectId: project.id, userId: project.userId, role: 'owner', joinedAt: project.createdAt });
     }),
     updateProject: (id, changes) => perform(() => {
       assertStorageText([id, changes]);
@@ -145,6 +246,9 @@ function writeOperations(data: Data, scope: WriteScope, perform: Perform): Omit<
       requireOwner(project.userId);
       data.todos = data.todos.filter((t) => t.projectId !== id);
       data.sprints = data.sprints.filter((s) => s.projectId !== id);
+      if (data.projectMembers) data.projectMembers = data.projectMembers.filter((row) => row.projectId !== id);
+      if (data.projectInvitations) data.projectInvitations = data.projectInvitations.filter((row) => row.projectId !== id);
+      if (data.invitationDeliveries) data.invitationDeliveries = data.invitationDeliveries.filter((row) => row.project_id !== id);
       return remove(data.projects, id);
     }),
     insertSprint: (sprint) => perform(() => {

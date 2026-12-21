@@ -40,6 +40,7 @@ export async function withPostgresTestSchema<T>(
   config: PostgresConfig,
   work: (schema: PostgresTestSchema) => Promise<T>,
   allowApplicationPool: () => boolean = () => true,
+  openApplicationPool: (config: PostgresConfig) => Pool = createPostgresPool,
 ): Promise<T> {
   if (!isApprovedPostgresTestTarget(config)) {
     throw new Error('PostgreSQL test database identity, ownership, or isolation marker did not match.');
@@ -79,7 +80,7 @@ export async function withPostgresTestSchema<T>(
       const target = Object.freeze<PostgresTestSchema>({
         [ownedTestSchema]: true, name, pool, openApplicationPool() {
           if (!ownedTargets.has(target) || !allowApplicationPool()) throw new Error('The isolated schema is not ready for application use.');
-          return createPostgresPool(applicationConfig);
+          return openApplicationPool(applicationConfig);
         },
       });
       const lifecycle = { retain: false };

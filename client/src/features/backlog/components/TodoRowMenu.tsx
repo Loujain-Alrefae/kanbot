@@ -1,3 +1,4 @@
+import { useProjectPermissions } from "@/features/projects/useProjectPermissions"
 import { useState } from "react"
 import { useQueryClient } from "@tanstack/react-query"
 import { MoreHorizontal } from "lucide-react"
@@ -28,6 +29,7 @@ interface TodoRowMenuProps {
 }
 
 export function TodoRowMenu({ todo, moveTargets, listPosition, onMoveToEdge }: TodoRowMenuProps) {
+    const { can } = useProjectPermissions(todo.projectId)
     const [confirmDelete, setConfirmDelete] = useState(false)
     const queryClient = useQueryClient()
     const moveTodo = useMoveTodo()
@@ -97,20 +99,21 @@ export function TodoRowMenu({ todo, moveTargets, listPosition, onMoveToEdge }: T
 
             {!inSprint && targets.length === 0 && <DropdownMenuItem disabled>No planned sprint yet</DropdownMenuItem>}
 
+            {can("deleteTodo") && <>
             <DropdownMenuSeparator />
-
             <DropdownMenuItem
                 className="text-destructive-text focus:bg-destructive-subtle focus:text-destructive-text"
                 onClick={() => setConfirmDelete(true)}
             >
                 Delete
             </DropdownMenuItem>
+            </>}
             </DropdownMenuContent>
         </DropdownMenu>
 
         {/* A sibling of the menu, not a child: opening a dialog from inside a menu's content fights over focus. */}
         <ConfirmDialog
-            open={confirmDelete}
+            open={can("deleteTodo") && confirmDelete}
             onOpenChange={setConfirmDelete}
             title="Delete todo?"
             description={`${todo.key} "${todo.title}" will be permanently deleted. This can't be undone.`}

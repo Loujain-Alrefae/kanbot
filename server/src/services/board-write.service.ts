@@ -1,18 +1,24 @@
 import type { TodoRecord } from '../db/records.js';
 import type { ReadTx, Storage, TodoPatch, WriteTx } from '../db/storage.js';
 import { now } from '../lib/dates.js';
-import { AppError, conflict } from '../lib/errors.js';
+import { writeAuthorizedProject, type ProjectPermission } from './project-authorization.js';
+import { AppError, conflict, notFound } from '../lib/errors.js';
 import type { TodoStatus } from '../types/api.js';
 
 /** Resolve only the scope before the write. All decisions use the owned row read under that scope. */
 export async function writeForProjectRecord<Row extends { readonly projectId: string }, Result>(
   storage: Storage,
-  ownerId: string,
-  readOwned: (tx: ReadTx) => Promise<Row>,
+  actorId: string,
+  permission: ProjectPermission,
+  readAccessible: (tx: ReadTx) => Promise<Row>,
   run: (tx: WriteTx, row: Row) => Promise<Result>,
 ) {
-  const projectId = await storage.read(async (tx) => (await readOwned(tx)).projectId);
-  return storage.write({ kind: 'project', ownerId, projectId }, async (tx) => run(tx, await readOwned(tx)));
+  const projectId = await storage.read(async (tx) => (await readAccessible(tx)).projectId);
+  return writeAuthorizedProject(storage, actorId, projectId, permission, async (tx) => {
+    const row = await readAccessible(tx);
+    if (row.projectId !== projectId) throw notFound('Project');
+    return run(tx, row);
+  });
 }
 
 export async function assertOpenSprint(tx: ReadTx, projectId: string, sprintId: string | null, field = 'sprintId') {

@@ -1,20 +1,20 @@
 import { useState } from "react"
 import { useForm } from "react-hook-form"
 import { zodResolver } from "@hookform/resolvers/zod"
-import { useNavigate, useSearchParams } from "react-router"
+import { useSearchParams } from "react-router"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { fieldErrors } from "@/api/client"
+import { safeAuthDestination } from "../../lib/destination"
 import { PasswordField } from "../PasswordField"
 import { useLogin } from "../../hooks/useLogin"
 import { loginSchema, type LoginValues } from "./config"
 
 export function LoginForm() {
-    const navigate = useNavigate()
     const [searchParams] = useSearchParams()
-    const redirectTo = searchParams.get("redirect") || "/projects"
+    const redirectTo = safeAuthDestination(searchParams.get("redirect")) ?? "/projects"
 
-    const login = useLogin()
+    const login = useLogin(redirectTo)
     const [formError, setFormError] = useState<string | null>(null)
 
     const {
@@ -31,8 +31,6 @@ export function LoginForm() {
         setFormError(null)
             try {
                 await login.mutateAsync(values)
-                
-                navigate(redirectTo, { replace: true })
             } catch (err: unknown) {
                 let matched = false
                 for (const [name, message] of Object.entries(fieldErrors(err))) {

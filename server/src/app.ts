@@ -14,6 +14,7 @@ interface ApplicationRoutes {
   todos: Router;
   sprints: Router;
   ai: Router;
+  teams?: Router;
 }
 
 export function createApp(routes: ApplicationRoutes) {
@@ -21,6 +22,8 @@ export function createApp(routes: ApplicationRoutes) {
 
   app.use(helmet());
   app.use(cors({ origin: env.clientOrigins }));
+  app.use(['/api/me/invitations', '/api/projects/:projectId/invitations', '/api/projects/:projectId/members'],
+    (_req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
   app.use(express.json({ limit: '1mb' }));
   app.use((_req, res, next) => { if (!res.destroyed) next(); });
   if (env.NODE_ENV !== 'test') app.use(requestLogger);
@@ -31,6 +34,7 @@ export function createApp(routes: ApplicationRoutes) {
 
   app.use('/api/auth', routes.auth);
   app.use('/api', routes.requireAuth);
+  if (routes.teams) app.use('/api', routes.teams);
   app.use('/api/projects', routes.projects);
   app.use('/api', routes.board, routes.todos, routes.sprints, routes.ai);
 

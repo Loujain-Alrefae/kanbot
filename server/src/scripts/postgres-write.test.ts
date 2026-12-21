@@ -4,7 +4,7 @@ import { test, type TestContext } from 'node:test';
 import type { Pool, PoolClient } from 'pg';
 import { initializeJsonStorage } from '../db/json-storage.js';
 import { readPostgresTestConfig, type PostgresConfig } from '../db/postgres/config.js';
-import { migrateTestSchema, readMigrations } from '../db/postgres/migrate.js';
+import { migrateTestSchema, readInitialMigration } from '../db/postgres/migrate.js';
 import { createPostgresPool } from '../db/postgres/pool.js';
 import { createPostgresStorage } from '../db/postgres/reader.js';
 import { withPostgresTestSchema } from '../db/postgres/test-database.js';
@@ -28,7 +28,7 @@ async function withStores<T>(
   const control = createPostgresPool(config);
   try {
     return await withPostgresTestSchema(control, config, async (target) => {
-      await migrateTestSchema(target, await readMigrations());
+      await migrateTestSchema(target, await readInitialMigration());
       const stores = new Set<Storage>();
       try {
         return await run(control, target.name, (pool = createPostgresPool(config)) => {
@@ -709,7 +709,10 @@ test('malformed synthetic AI response is a provider error and preserves stored s
       for (const store of [json, make()]) {
         await initialize(store);
         const summary = { content: 'Previously saved', source: 'mock' as const, generatedAt: now };
-        await store.write(projectScope, (tx) => tx.updateSprint(primarySprint.id, { status: 'active', summary }));
+        await store.write(projectScope, async (tx) => {
+          await tx.updateTodo(primaryTodo.id, { storyPoints: 3 });
+          await tx.updateSprint(primarySprint.id, { status: 'active', summary });
+        });
         await withWriteRouter(store, async (base) => {
           const response = await globalThis.fetch(`${base}/sprints/${primarySprint.id}/ai/summary`, {
             method: 'POST', headers: { authorization: `Bearer ${signToken(owner.id)}` },

@@ -17,7 +17,7 @@ export interface SprintContext extends SprintTodos {
   project: Snapshot<ProjectRecord>;
 }
 
-/** The caller checks project ownership using this same transaction. */
+/** The caller checks project access using this same transaction. */
 export async function readProjectContext(tx: ReadTx, project: Snapshot<ProjectRecord>): Promise<ProjectContext> {
   const backlog = await tx.listOrderedTodos(project.id, null);
   const sprint = await tx.findActiveSprint(project.id);

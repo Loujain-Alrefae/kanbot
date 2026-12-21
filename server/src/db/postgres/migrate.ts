@@ -38,6 +38,19 @@ export async function readMigrations(directory = migrationDirectory): Promise<Mi
   }));
 }
 
+/** Compatibility manifest for the pre-membership application and import tooling. */
+export async function readInitialMigration(): Promise<Migration[]> {
+  const [initial] = await readMigrations();
+  if (initial?.filename !== '001_initial.sql') throw new Error('The initial PostgreSQL migration is missing.');
+  return [initial];
+}
+
+export async function readProjectMembersMigrations(): Promise<Migration[]> {
+  const migrations = (await readMigrations()).slice(0, 2);
+  if (migrations[1]?.filename !== '002_project_members.sql') throw new Error('The membership migration is missing.');
+  return migrations;
+}
+
 /** Serialize concurrent runs within the owned test schema. Only explicit calls apply migrations. */
 export async function migrateTestSchema(target: PostgresTestSchema, migrations: readonly Migration[]): Promise<number[]> {
   const { name, pool } = target;
@@ -66,7 +79,7 @@ export async function provisionLocalFinalSchema(pool: Pool): Promise<number[]> {
 
 export async function provisionNeonStagingSchema() {
   const target = readNeonStagingTarget('migrator');
-  const migrations = await readMigrations();
+  const migrations = await readInitialMigration();
   const pool = createPostgresPool(target.connection);
   const name = `"${target.schema}"`;
   const key = 'kanbot:p1:neon-staging:' + target.schema;
@@ -109,7 +122,7 @@ export async function provisionNeonStagingSchema() {
 }
 
 async function provisionMigrationSchema(pool: Pool, schema: string, marker: string, assertIdentity: (client: PoolClient) => Promise<void>) {
-  const migrations = await readMigrations();
+  const migrations = await readInitialMigration();
   return withPostgresClient(pool, (client) => inPostgresTransaction(client, async () => {
     await assertIdentity(client);
     await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [marker]);

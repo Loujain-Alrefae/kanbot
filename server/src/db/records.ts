@@ -79,3 +79,11 @@ export interface Data {
     todos: TodoRecord[];
 }
 
+export interface JsonData extends Data {
+    projectMembers?: import('./project-team.js').ProjectMember[];
+    projectInvitations?: import('./project-team.js').ProjectInvitation[];
+    invitationDeliveries?: import('./project-team.js').InvitationDelivery[];
+    registrationChallenges?: import('./registration-challenge.js').RegistrationChallengeRow[];
+    emailVerifications?: import('./email-verification.js').EmailVerificationRow[];
+}
+

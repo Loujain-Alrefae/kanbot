@@ -1,4 +1,7 @@
 import type { PoolClient } from 'pg';
+import { invitationDeliveryRow, invitationRow, memberRow } from '../project-team.js';
+import { parseRegistrationChallenge } from '../registration-challenge.js';
+import { parseEmailVerification } from '../email-verification.js';
 import type { z } from 'zod';
 import type { ReadTx } from '../storage.js';
 import { assertStorageText } from '../storage-text.js';
@@ -16,11 +19,34 @@ const sprintColumns = `s.id, s.project_id, s.name, s.goal, s.status, s.start_dat
     s.completed_stats, s.summary, s.created_at, s.updated_at`;
 const ownedProject = `(SELECT row_to_json(selected) FROM (SELECT ${projectColumns}) AS selected) AS owned_project`;
 
-export function createPostgresReadTx(client: PoolClient, schema: string, perform: Perform): ReadTx {
+export function createPostgresReadTx(client: PoolClient, schema: string, perform: Perform, ownerMembership: boolean): ReadTx {
   const users = `"${schema}".users`;
   const projects = `"${schema}".projects`;
   const sprints = `"${schema}".sprints`;
   const todos = `"${schema}".todos`;
+  const verifications = `"${schema}".email_verifications`;
+  const registrations = `"${schema}".registration_challenges`;
+  const members = `"${schema}".project_members`;
+  const invitations = `"${schema}".project_invitations`;
+  const deliveries = `"${schema}".project_invitation_deliveries`;
+  const memberProjection = `project_id AS "projectId", user_id AS "userId", role, joined_at, xmin::text AS revision`;
+  const inviteProjection = `id, project_id AS "projectId", email_normalized AS email, role,
+      invited_by_user_id AS "inviterId", claimed_by_user_id AS "claimantId", encode(token_hash, 'hex') AS "tokenHash",
+      status, extract(epoch FROM created_at) * 1000 AS "createdAt", extract(epoch FROM expires_at) * 1000 AS "expiresAt",
+      extract(epoch FROM resolved_at) * 1000 AS "resolvedAt"`;
+  const deliveryProjection = `SELECT d.invitation_id, i.project_id, extract(epoch FROM i.expires_at) * 1000 AS expires_at,
+      CASE WHEN d.delivery_status <> 'closed' THEN encode(i.token_hash,'hex') END AS token_hash,
+      d.sealed_token, d.delivery_status, d.next_attempt_at, d.lease_until, d.attempts
+      FROM ${deliveries} d JOIN ${invitations} i ON i.id = d.invitation_id`;
+  const dormantDelivery = "d.delivery_status='pending' AND d.attempts=0 AND d.next_attempt_at=extract(epoch FROM i.expires_at)*1000";
+  const timestamp = (value: unknown) => value instanceof Date ? value.toISOString() : value;
+  const decodeMember = (raw: Record<string, unknown>) => memberRow.parse({ projectId: raw.projectId, userId: raw.userId,
+    role: raw.role, joinedAt: timestamp(raw.joined_at), revision: raw.revision });
+  const decodeInvitation = (raw: Record<string, unknown>) => invitationRow.parse({ ...raw,
+    createdAt: Number(raw.createdAt), expiresAt: Number(raw.expiresAt), resolvedAt: raw.resolvedAt === null ? null : Number(raw.resolvedAt) });
+  const decodeDelivery = (raw: Record<string, unknown>) => invitationDeliveryRow.parse({ ...raw,
+    expires_at: Number(raw.expires_at), next_attempt_at: Number(raw.next_attempt_at),
+    lease_until: raw.lease_until === null ? null : Number(raw.lease_until) });
   type Param = string | null;
   const owned = <T>(row: z.ZodType<T>) => (value: { owned_project?: unknown }) => ({
     record: row.parse(value), project: projectRow.parse(value.owned_project),
@@ -42,7 +68,57 @@ export function createPostgresReadTx(client: PoolClient, schema: string, perform
     });
   }
 
+  function listDecoded<T>(sql: string, value: string, decode: (row: Record<string, unknown>) => T) {
+    return perform(async () => {
+      assertStorageText(value);
+      const { rows } = await client.query<Record<string, unknown>>(sql, [value]);
+      return rows.map(decode);
+    });
+  }
   return {
+    findProject: (id) => one(`SELECT ${projectColumns} FROM ${projects} p WHERE id=$1`, [id], (row) => projectRow.parse(row)),
+    findTodoProject: (id) => one(`SELECT project_id FROM ${todos} WHERE id=$1`, [id], (row) => String(row.project_id)),
+    findSprintProject: (id) => one(`SELECT project_id FROM ${sprints} WHERE id=$1`, [id], (row) => String(row.project_id)),
+    findProjectMember: (id, user) => ownerMembership
+      ? one(`SELECT ${memberProjection} FROM ${members} WHERE project_id=$1 AND user_id=$2`, [id, user], decodeMember)
+      : one(`SELECT id AS "projectId", user_id AS "userId", 'owner' AS role, created_at AS joined_at
+          FROM ${projects} WHERE id=$1 AND user_id=$2`, [id, user], decodeMember),
+    listProjectMembers: (id) => ownerMembership
+      ? listDecoded(`SELECT ${memberProjection} FROM ${members} WHERE project_id=$1`, id, decodeMember)
+      : listDecoded(`SELECT id AS "projectId", user_id AS "userId", 'owner' AS role, created_at AS joined_at FROM ${projects} WHERE id=$1`, id, decodeMember),
+    listMemberProjectIds: (id) => ownerMembership
+      ? listDecoded(`SELECT project_id FROM ${members} WHERE user_id=$1 AND role <> 'owner'`, id, (row) => String(row.project_id))
+      : perform(async () => []),
+    findInvitation: (id) => one(`SELECT ${inviteProjection} FROM ${invitations} WHERE id=$1`, [id], decodeInvitation),
+    findInvitationByHash: (hash) => one(`SELECT ${inviteProjection} FROM ${invitations} WHERE token_hash=decode($1,'hex')`, [hash], decodeInvitation),
+    listProjectInvitations: (id) => listDecoded(`SELECT ${inviteProjection} FROM ${invitations} WHERE project_id=$1 ORDER BY created_at,id`, id, decodeInvitation),
+    listClaimedInvitations: (id) => listDecoded(`SELECT ${inviteProjection} FROM ${invitations} WHERE claimed_by_user_id=$1 ORDER BY created_at,id`, id, decodeInvitation),
+    findInvitationDelivery: (id) => one(`${deliveryProjection} WHERE d.invitation_id=$1`, [id], decodeDelivery),
+    findDueInvitationDelivery: (now) => one(`${deliveryProjection}
+      WHERE d.delivery_status <> 'closed' AND (i.expires_at <= to_timestamp($1::bigint / 1000.0)
+        OR (d.delivery_status IN ('pending', 'sending') AND coalesce(d.lease_until, d.next_attempt_at) <= $1::bigint)
+        OR (${dormantDelivery}))
+      ORDER BY least(extract(epoch FROM i.expires_at)*1000, CASE
+        WHEN ${dormantDelivery} THEN extract(epoch FROM i.created_at)*1000
+        WHEN d.delivery_status IN ('pending', 'sending') THEN coalesce(d.lease_until, d.next_attempt_at)
+        END), d.invitation_id LIMIT 1`,
+      [String(now)], decodeDelivery),
+    findRegistration: (email) => one(`SELECT to_jsonb(r) AS state FROM ${registrations} r WHERE email = $1`,
+      [email], (row) => parseRegistrationChallenge(row.state)),
+    findDueRegistration: (now) => one(`SELECT to_jsonb(r) AS state FROM ${registrations} r
+      WHERE token_hash IS NOT NULL AND (expires_at <= $1 OR (delivery_status = 'pending' AND next_attempt_at <= $1)
+        OR (delivery_status = 'sending' AND lease_until <= $1))
+      ORDER BY least(expires_at, CASE WHEN delivery_status = 'pending' THEN next_attempt_at ELSE lease_until END), email LIMIT 1`,
+      [String(now)], (row) => parseRegistrationChallenge(row.state)),
+    registrationEmailExists: async (email) => Boolean(await one(`SELECT 1 FROM ${users}
+      WHERE lower(btrim(email, E' \\t\\r\\n\\f\\013')) = $1 LIMIT 1`, [email], () => true)),
+    findEmailVerification: (id) => one(`SELECT to_jsonb(v) AS state FROM ${verifications} v WHERE user_id = $1`,
+      [id], (row) => parseEmailVerification(row.state)),
+    findDueEmailVerification: (now) => one(`SELECT to_jsonb(v) AS state FROM ${verifications} v
+      WHERE token_hash IS NOT NULL AND (expires_at <= $1 OR
+        delivery_status IN ('pending', 'sending') AND coalesce(lease_until, next_attempt_at) <= $1)
+      ORDER BY least(expires_at, coalesce(lease_until, next_attempt_at)), user_id LIMIT 1`,
+      [String(now)], (row) => parseEmailVerification(row.state)),
     findUserById: (id) => one(`SELECT id, name, email, password_hash, created_at FROM ${users} WHERE id = $1`,
       [id], (row) => userRow.parse(row)),
     findUserByEmail: (email) => one(`SELECT id, name, email, password_hash, created_at FROM ${users} WHERE email = $1`,

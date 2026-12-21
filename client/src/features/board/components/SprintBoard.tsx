@@ -1,3 +1,4 @@
+import { useProjectPermissions } from "@/features/projects/useProjectPermissions"
 import { useState } from "react"
 import { DndContext, DragOverlay } from "@dnd-kit/core"
 import { Button } from "@/components/ui/button"
@@ -21,10 +22,11 @@ interface SprintBoardProps {
 }
 
 export function SprintBoard({ board, onOpenTodo }: SprintBoardProps) {
+    const { can } = useProjectPermissions(board.sprint.projectId)
     const [completing, setCompleting] = useState(false)
     const openSummary = useAiUiStore((s) => s.openSummary)
 
-    const moveTodo = useBoardMove(board.sprint.id)
+    const moveTodo = useBoardMove(board.sprint.projectId, board.sprint.id)
     const announceMove = useAnnounceMove()
 
     function commitMove(todo: Todo, status: TodoStatus, position: number) {
@@ -57,8 +59,8 @@ export function SprintBoard({ board, onOpenTodo }: SprintBoardProps) {
             totals={boardTotals(board.columns)}
             actions={
             <>
-                <AiButton onClick={openSummary}>Summarize</AiButton>
-                <Button onClick={() => setCompleting(true)}>Complete sprint</Button>
+                {can("read") && <AiButton onClick={openSummary}>{can("aiSummary") ? "Summarize" : "View summary"}</AiButton>}
+                {can("sprint") && <Button onClick={() => setCompleting(true)}>Complete sprint</Button>}
             </>
             }
         />
@@ -84,7 +86,7 @@ export function SprintBoard({ board, onOpenTodo }: SprintBoardProps) {
             <DragOverlay>{dnd.activeTodo ? <TodoCardPreview todo={dnd.activeTodo} /> : null}</DragOverlay>
         </DndContext>
 
-        {completing && (
+        {completing && can("sprint") && (
             <CompleteSprintDialog sprint={board.sprint} columns={board.columns} onClose={() => setCompleting(false)} />
         )}
         </>

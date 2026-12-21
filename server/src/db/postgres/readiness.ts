@@ -1,5 +1,8 @@
 import type { Pool, PoolClient } from 'pg';
-import { migrationManifest, readMigrations } from './migrate.js';
+import { deliveryUpdateColumns } from './invitation-delivery-grants.js';
+import { registrationContextColumns, registrationOtpColumns, registrationUpdateColumns } from './registration-grants.js';
+import { migrationManifest, readInitialMigration, readMigrations, readProjectMembersMigrations } from './migrate.js';
+import { verificationOtpColumns, verificationUpdateColumns } from './email-verification-grants.js';
 import { inPostgresTransaction, withPostgresClient } from './pool.js';
 import { assertRealRehearsalReadOnly, realRehearsal } from './real-rehearsal.js';
 import { assertLocalFinalReadOnly, localFinal } from './local-final.js';
@@ -25,12 +28,71 @@ const requiredObjects = [
   'completed_sprints_by_project', 'todos_by_project_sprint_order', 'todos_by_board_column',
 ];
 
+const memberTables = {
+  project_members: 'project_id user_id role joined_at:timestamptz owner_user_id:text~',
+  project_invitations: 'id project_id email_normalized role invited_by_user_id claimed_by_user_id? token_hash:bytea status created_at:timestamptz expires_at:timestamptz resolved_at:timestamptz?',
+};
+const memberObjects = [
+  'projects_id_owner_key', 'projects_require_owner_membership', 'project_members_owner_matches_project',
+  'project_members_pkey', 'project_members_project_id_fkey', 'project_members_user_id_fkey',
+  'project_members_role_check', 'project_members_joined_at_check', 'project_members_owner_key', 'project_members_by_user',
+  'project_invitations_pkey', 'project_invitations_project_id_fkey', 'project_invitations_invited_by_user_id_fkey',
+  'project_invitations_claimed_by_user_id_fkey', 'project_invitations_email_normalized_check',
+  'project_invitations_role_check', 'project_invitations_token_hash_key', 'project_invitations_token_hash_check',
+  'project_invitations_status_check', 'project_invitations_timestamps_check', 'project_invitations_resolution_check',
+  'project_invitations_one_pending_email', 'project_invitations_by_project', 'project_invitations_by_recipient',
+  'project_invitations_by_inviter',
+];
+const verificationColumns = 'user_id email token_hash? session_hash? sealed_token? issued_at:int8 expires_at:int8 verified_at:int8? window_start:int8 issue_count:int4 attempts:int4 delivery_status next_attempt_at:int8 lease_until:int8?';
+const verificationObjects = [
+  'users_id_email_key', 'email_verifications_pkey', 'email_verifications_token_hash_key',
+  'email_verifications_token_hash_check', 'email_verifications_session_hash_check', 'email_verifications_issued_at_check',
+  'email_verifications_issue_count_check', 'email_verifications_attempts_check', 'email_verifications_delivery_status_check',
+  'email_verifications_account_fkey', 'email_verifications_times_check', 'email_verifications_state_check',
+  'email_verifications_delivery_due', 'email_verifications_expiration',
+];
+
+const registrationColumns = 'email token_hash? authorization_hash? authorized_at:int8? sealed_token? issued_at:int8 expires_at:int8 last_requested_at:int8 issue_count:int4 attempts:int4 delivery_status next_attempt_at:int8 lease_until:int8?';
+const registrationObjects = [
+  'registration_challenges_pkey', 'registration_challenges_email_check', 'registration_challenges_token_hash_key',
+  'registration_challenges_token_hash_check', 'registration_challenges_authorization_hash_check',
+  'registration_challenges_times_check', 'registration_challenges_state_check', 'registration_challenges_issue_count_check',
+  'registration_challenges_attempts_check', 'registration_challenges_delivery_status_check',
+  'registration_challenges_delivery_due', 'registration_challenges_expiration', 'users_registration_email_lookup',
+];
+
+const deliveryColumns = 'invitation_id sealed_token? delivery_status next_attempt_at:int8 lease_until:int8? attempts:int4';
+const deliveryObjects = ['project_invitation_deliveries_pkey', 'project_invitation_deliveries_invitation_id_fkey',
+  'project_invitation_deliveries_delivery_status_check', 'project_invitation_deliveries_next_attempt_at_check',
+  'project_invitation_deliveries_attempts_check', 'project_invitation_deliveries_state_check', 'project_invitation_deliveries_due'];
+
+export async function verifyProjectTeamsReadiness(pool: Pool, schema: string, database: string) {
+  return verifyReadiness(pool, schema, database, undefined, undefined, 5);
+}
+
+export async function verifyEmailOtpReadiness(pool: Pool, schema: string, database: string) {
+  return verifyReadiness(pool, schema, database, undefined, undefined, 7);
+}
+
+export async function verifyRegistrationReadiness(pool: Pool, schema: string, database: string) {
+  return verifyReadiness(pool, schema, database, undefined, undefined, 4);
+}
+
 function notReady(code: string, message: string) {
   return Object.assign(new Error(message), { code });
 }
 
 export async function verifyPostgresReadiness(pool: Pool, schema: string, database: string) {
   return verifyReadiness(pool, schema, database);
+}
+
+/** The membership schema is checked separately until the application writes owner memberships. */
+export async function verifyProjectMembersReadiness(pool: Pool, schema: string, database: string) {
+  return verifyReadiness(pool, schema, database, undefined, undefined, 2);
+}
+
+export async function verifyEmailVerificationReadiness(pool: Pool, schema: string, database: string) {
+  return verifyReadiness(pool, schema, database, undefined, undefined, 3);
 }
 
 export async function verifyLocalCutoverApplicationReadiness(pool: Pool) {
@@ -47,9 +109,17 @@ export async function verifyLocalFinalReadiness(pool: Pool) {
 
 async function verifyReadiness(pool: Pool, schema: string, database: string,
   checkReader?: (client: PoolClient) => Promise<void>,
-  checkApplication?: (client: PoolClient) => Promise<void>) {
+  checkApplication?: (client: PoolClient) => Promise<void>, version: 1 | 2 | 3 | 4 | 5 | 6 | 7 = 1) {
   if (!/^[a-z_][a-z0-9_]{0,62}$/.test(schema)) throw notReady('POSTGRES_SCHEMA_INVALID', 'Invalid PostgreSQL schema.');
-  const expected = migrationManifest(await readMigrations());
+  const expected = migrationManifest(await (version >= 3 ? (await readMigrations()).slice(0, version) :
+    version === 2 ? readProjectMembersMigrations() : readInitialMigration()));
+  if (expected.length !== version || (version >= 3 && expected[2]?.filename !== '003_email_verification.sql') ||
+      (version >= 4 && expected[3]?.filename !== '004_secure_registration.sql') ||
+      (version >= 5 && expected[4]?.filename !== '005_project_invitation_delivery.sql') ||
+      (version >= 6 && expected[5]?.filename !== '006_email_otp.sql') ||
+      (version === 7 && expected[6]?.filename !== '007_registration_context.sql')) {
+    throw notReady('POSTGRES_MIGRATION_HISTORY', 'PostgreSQL application migration profile is incompatible.');
+  }
   await withPostgresClient(pool, (client) => inPostgresTransaction(client, async () => {
     await client.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY');
     if (checkReader) await checkReader(client);
@@ -71,26 +141,32 @@ async function verifyReadiness(pool: Pool, schema: string, database: string,
       throw notReady('POSTGRES_MIGRATION_HISTORY', 'PostgreSQL migration history or checksum is incompatible.');
     }
 
-    const { rows } = await client.query<{ table_name: string; column_name: string; data_type: string; required: boolean; identity: string }>(`
+    const { rows } = await client.query<{ table_name: string; column_name: string; data_type: string; required: boolean; identity: string; generated: string }>(`
       SELECT c.relname AS table_name, a.attname AS column_name, t.typname AS data_type,
-             a.attnotnull AS required, a.attidentity AS identity
+             a.attnotnull AS required, a.attidentity AS identity, a.attgenerated AS generated
       FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
       JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid JOIN pg_catalog.pg_type t ON t.oid = a.atttypid
       WHERE n.nspname = $1 AND c.relkind = 'r' AND NOT c.relrowsecurity
         AND a.attnum > 0 AND NOT a.attisdropped AND t.typnamespace = 'pg_catalog'::regnamespace
         AND has_table_privilege(c.oid, 'SELECT')
-        AND ($2::boolean OR c.relname = 'schema_migrations' OR (has_table_privilege(c.oid,'INSERT')
+        AND ($2::boolean OR c.relname IN ('schema_migrations','project_members','project_invitations','email_verifications','registration_challenges','project_invitation_deliveries') OR (has_table_privilege(c.oid,'INSERT')
           AND ((c.relname = 'users') OR
                (has_table_privilege(c.oid,'UPDATE') AND has_table_privilege(c.oid,'DELETE')))))`,
       [schema, Boolean(checkReader)]);
-    const actualColumns = new Set(rows.map(({ table_name, column_name, data_type, required, identity }) =>
-      `${table_name}.${column_name}:${data_type}${identity === 'd' ? '!' : required ? '' : '?'}`));
-    const expectedColumns = Object.entries(tables).flatMap(([table, columns]) =>
+    const actualColumns = new Set(rows.map(({ table_name, column_name, data_type, required, identity, generated }) =>
+      `${table_name}.${column_name}:${data_type}${identity === 'd' ? '!' : generated === 's' ? '~' : required ? '' : '?'}`));
+    const expectedTables = { ...tables, ...(version >= 2 && memberTables),
+      ...(version >= 3 && { email_verifications: verificationColumns + (version >= 6 ? ' otp_failures:int4? otp_sends:int4? otp_requested_at:int8?' : '') }),
+      ...(version >= 4 && { registration_challenges: registrationColumns + (version >= 6 ? ' otp_failures:int4?' : '') + (version === 7 ? ' recovery_failed:bool?' : '') }),
+      ...(version >= 5 && { project_invitation_deliveries: deliveryColumns }) };
+    const expectedColumns = Object.entries(expectedTables).flatMap(([table, columns]) =>
       columns.split(' ').map((column) => `${table}.${column.includes(':') ? column : column.replace(/(\?)?$/, ':text$1')}`));
     const { rows: objects } = await client.query<{ name: string }>(`
       SELECT con.conname::text AS name
       FROM pg_catalog.pg_constraint con JOIN pg_catalog.pg_namespace ns ON ns.oid = con.connamespace
       WHERE ns.nspname = $1 AND con.convalidated
+        AND (con.conname NOT IN ('projects_require_owner_membership', 'project_members_owner_matches_project')
+             OR (con.contype = 'f' AND con.condeferrable AND con.condeferred AND con.confdeltype = 'a'))
       UNION
       SELECT idx.relname::text FROM pg_catalog.pg_class idx JOIN pg_catalog.pg_namespace ns ON ns.oid = idx.relnamespace
       JOIN pg_catalog.pg_index i ON i.indexrelid = idx.oid
@@ -98,10 +174,73 @@ async function verifyReadiness(pool: Pool, schema: string, database: string,
         AND (idx.relname <> 'one_active_sprint_per_project' OR
           (i.indisunique AND i.indpred IS NOT NULL AND i.indrelid = to_regclass(format('%I.sprints', $1::text))
            AND pg_get_indexdef(i.indexrelid, 1, false) = 'project_id'
-           AND pg_get_expr(i.indpred, i.indrelid) = '(status = ''active''::text)'))`, [schema]);
+           AND pg_get_expr(i.indpred, i.indrelid) = '(status = ''active''::text)'))
+        AND (idx.relname <> 'project_invitations_one_pending_email' OR
+          (i.indisunique AND i.indnkeyatts = 2 AND i.indrelid = to_regclass(format('%I.project_invitations', $1::text))
+           AND pg_get_indexdef(i.indexrelid, 1, false) = 'project_id'
+           AND pg_get_indexdef(i.indexrelid, 2, false) = 'email_normalized'
+           AND pg_get_expr(i.indpred, i.indrelid) = '(status = ''pending''::text)'))`, [schema]);
     const objectNames = new Set(objects.map(({ name }) => name));
-    if (expectedColumns.some((column) => !actualColumns.has(column)) || requiredObjects.some((name) => !objectNames.has(name))) {
+    const otpObjects = ['registration_challenges_otp_failures_check', 'email_verifications_otp_failures_check', 'email_verifications_otp_state_check'];
+    const expectedObjects = [...requiredObjects, ...(version === 7 ? ['registration_challenges_recovery_budget_check'] : []), ...(version >= 6 ? otpObjects : []), ...(version >= 2 ? memberObjects : []),
+      ...(version >= 3 ? verificationObjects : []), ...(version >= 4 ? registrationObjects : []), ...(version >= 5 ? deliveryObjects : [])];
+    if (expectedColumns.some((column) => !actualColumns.has(column)) || expectedObjects.some((name) => !objectNames.has(name))) {
       throw notReady('POSTGRES_SCHEMA_INCOMPLETE', 'PostgreSQL schema is incomplete or inaccessible.');
     }
+    if (version >= 2) await verifyProjectMembersPrivileges(client, schema);
+    if (version >= 3) await verifyEmailPrivileges(client, schema, 'email_verifications', version >= 6 ? verificationOtpColumns : verificationUpdateColumns);
+    if (version >= 4) await verifyEmailPrivileges(client, schema, 'registration_challenges', version === 7 ? registrationContextColumns : version >= 6 ? registrationOtpColumns : registrationUpdateColumns);
+    if (version >= 5) await verifyEmailPrivileges(client, schema, 'project_invitation_deliveries', deliveryUpdateColumns);
   }));
+}
+
+async function verifyEmailPrivileges(client: PoolClient, schema: string, table: string, updateColumns: readonly string[]) {
+  const { rows } = await client.query<{ allowed: boolean }>(`
+    SELECT has_table_privilege(c.oid, 'SELECT') AND has_table_privilege(c.oid, 'INSERT')
+      AND pg_get_userbyid(c.relowner) <> current_user AND NOT has_schema_privilege($1, 'CREATE')
+      AND NOT has_table_privilege(c.oid, 'DELETE, TRUNCATE, REFERENCES, TRIGGER, MAINTAIN, SELECT WITH GRANT OPTION, INSERT WITH GRANT OPTION, UPDATE WITH GRANT OPTION')
+      AND NOT has_any_column_privilege(c.oid, 'REFERENCES, SELECT WITH GRANT OPTION, INSERT WITH GRANT OPTION, UPDATE WITH GRANT OPTION')
+      AND NOT EXISTS (
+        SELECT FROM pg_attribute a WHERE a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
+          AND has_column_privilege(c.oid, a.attnum, 'UPDATE') <> (a.attname::text = ANY($2::text[]))
+      ) AS allowed
+    FROM pg_class c WHERE c.oid = to_regclass(format('%I.%I', $1::text, $3::text))
+  `, [schema, updateColumns, table]);
+  if (!rows[0]?.allowed) throw notReady('POSTGRES_SCHEMA_PRIVILEGES', 'Unexpected email verification schema privileges.');
+}
+
+async function verifyProjectMembersPrivileges(client: PoolClient, schema: string) {
+  const { rows } = await client.query<{ allowed: boolean }>(`
+    SELECT NOT has_schema_privilege($1, 'CREATE')
+      AND has_table_privilege(members, 'DELETE')
+      AND has_column_privilege(members, 'project_id', 'INSERT')
+      AND has_column_privilege(members, 'user_id', 'INSERT')
+      AND has_column_privilege(members, 'joined_at', 'INSERT')
+      AND has_column_privilege(members, 'role', 'INSERT')
+      AND has_column_privilege(members, 'role', 'UPDATE')
+      AND NOT has_column_privilege(members, 'project_id', 'UPDATE')
+      AND NOT has_column_privilege(members, 'user_id', 'UPDATE')
+      AND NOT has_column_privilege(members, 'joined_at', 'UPDATE')
+      AND NOT has_column_privilege(members, 'owner_user_id', 'UPDATE')
+      AND has_table_privilege(invitations, 'INSERT')
+      AND has_column_privilege(invitations, 'status', 'UPDATE')
+      AND has_column_privilege(invitations, 'claimed_by_user_id', 'UPDATE')
+      AND has_column_privilege(invitations, 'resolved_at', 'UPDATE')
+      AND NOT has_table_privilege(invitations, 'DELETE')
+      AND NOT EXISTS (
+        SELECT FROM pg_attribute
+        WHERE attrelid = invitations AND attnum > 0 AND NOT attisdropped
+          AND attname NOT IN ('status', 'claimed_by_user_id', 'resolved_at')
+          AND has_column_privilege(invitations, attnum, 'UPDATE')
+      )
+      AND NOT EXISTS (
+        SELECT FROM pg_class WHERE oid IN (members, invitations)
+          AND (pg_get_userbyid(relowner) = current_user
+            OR has_table_privilege(oid, 'TRUNCATE, REFERENCES, TRIGGER, MAINTAIN, SELECT WITH GRANT OPTION, INSERT WITH GRANT OPTION, UPDATE WITH GRANT OPTION, DELETE WITH GRANT OPTION')
+            OR has_any_column_privilege(oid, 'REFERENCES, SELECT WITH GRANT OPTION, INSERT WITH GRANT OPTION, UPDATE WITH GRANT OPTION'))
+      ) AS allowed
+    FROM (SELECT to_regclass(format('%I.project_members', $1::text)) AS members,
+                 to_regclass(format('%I.project_invitations', $1::text)) AS invitations) AS relation
+  `, [schema]);
+  if (!rows[0]?.allowed) throw notReady('POSTGRES_SCHEMA_PRIVILEGES', 'Unexpected membership schema privileges.');
 }

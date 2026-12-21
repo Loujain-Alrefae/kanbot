@@ -2,13 +2,14 @@ import { randomUUID } from 'node:crypto';
 import { Router } from 'express';
 import { z } from 'zod';
 import type { ProjectRecord } from '../db/records.js';
-import type { Storage, WriteScope, WriteTx } from '../db/storage.js';
+import type { Storage, WriteTx } from '../db/storage.js';
 import { now } from '../lib/dates.js';
 import { AppError, notFound } from '../lib/errors.js';
 import { currentUser } from '../middleware/auth.js';
 import { parse, validateRequestText } from '../middleware/validate.js';
 import { trackHandler } from '../request-work.js';
-import { readOwnedProject, readProjectWithStats } from '../services/board-read.service.js';
+import { writeAuthorizedProject } from '../services/project-authorization.js';
+import { readProjectWithStats } from '../services/board-read.service.js';
 
 const keySchema = z
   .string()
@@ -16,13 +17,13 @@ const keySchema = z
   .toUpperCase()
   .regex(/^[A-Z]{2,6}$/, 'Key must be 2–6 letters');
 
-const createSchema = z.object({
+const createSchema = z.strictObject({
   name: z.string().trim().min(1, 'Name is required').max(80),
   key: keySchema.optional(),
   description: z.string().trim().max(500).default(''),
 });
 
-const updateSchema = z.object({
+const updateSchema = z.strictObject({
   name: z.string().trim().min(1, 'Name is required').max(80),
   key: keySchema,
   description: z.string().trim().max(500),
@@ -72,18 +73,15 @@ export function createProjectsRouter(storage: Storage) {
   }));
 
   router.patch('/:projectId', trackHandler(async (req, res) => {
-    const ownerId = currentUser(req).id;
+    const actorId = currentUser(req).id;
     const { projectId } = req.params;
     if (typeof projectId !== 'string') throw notFound('Project');
     // Select the scope without moving validation errors ahead of the ownership check.
     const parsed = updateSchema.safeParse(req.body);
-    const scope: WriteScope = {
-      kind: parsed.success && parsed.data.key !== undefined ? 'owner' : 'project', ownerId, projectId,
-    };
-    const project = await storage.write(scope, async (tx) => {
-      const current = await readOwnedProject(tx, ownerId, projectId);
+    const permission = parsed.success && parsed.data.key !== undefined ? 'manageProject' : 'editProject';
+    const project = await writeAuthorizedProject(storage, actorId, projectId, permission, async (tx, { project: current }) => {
       const body = parsed.success ? validateRequestText(parsed.data) : parse(updateSchema, req.body);
-      if (body.key !== undefined) await assertUniqueKey(tx, ownerId, body.key, projectId);
+      if (body.key !== undefined) await assertUniqueKey(tx, current.userId, body.key, projectId);
       const updatedAt = now();
       // Existing todo keys keep their original prefixes.
       await tx.updateProject(projectId, { ...body, updatedAt });
@@ -93,11 +91,10 @@ export function createProjectsRouter(storage: Storage) {
   }));
 
   router.delete('/:projectId', trackHandler(async (req, res) => {
-    const ownerId = currentUser(req).id;
+    const actorId = currentUser(req).id;
     const { projectId } = req.params;
     if (typeof projectId !== 'string') throw notFound('Project');
-    await storage.write({ kind: 'owner', ownerId, projectId }, async (tx) => {
-      await readOwnedProject(tx, ownerId, projectId);
+    await writeAuthorizedProject(storage, actorId, projectId, 'manageProject', async (tx) => {
       await tx.deleteProject(projectId);
     });
     res.status(204).end();

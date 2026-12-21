@@ -8,6 +8,9 @@ interface ConfirmDialogProps {
     description: string
     confirmLabel?: string
     loading?: boolean
+    loadingLabel?: string
+    destructive?: boolean
+    error?: string
     onConfirm: () => void
 }
 
@@ -18,6 +21,9 @@ export function ConfirmDialog({
     description,
     confirmLabel = "Delete",
     loading = false,
+    loadingLabel = "Deleting\u2026",
+    destructive = true,
+    error,
     onConfirm,
     }: ConfirmDialogProps) {
     return (
@@ -27,12 +33,13 @@ export function ConfirmDialog({
             <DialogTitle>{title}</DialogTitle>
             <DialogDescription>{description}</DialogDescription>
             </DialogHeader>
+            {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
             <DialogFooter>
             <Button variant="outline" onClick={() => onOpenChange(false)} disabled={loading}>
                 Cancel
             </Button>
-            <Button variant="destructive" onClick={onConfirm} disabled={loading}>
-                {loading ? "Deleting…" : confirmLabel}
+            <Button variant={destructive ? "destructive" : "default"} onClick={onConfirm} disabled={loading}>
+                {loading ? loadingLabel : confirmLabel}
             </Button>
             </DialogFooter>
         </DialogContent>

@@ -29,7 +29,7 @@ function BoardView({ projectId }: { projectId: string }) {
   // The board needs the active sprint's id first, so this is one unavoidable hop (the sprint list is usually
   // already cached from the backlog page, which makes it instant).
   const active = useActiveSprint(projectId)
-  const board = useSprintBoard(active.data?.id)
+  const board = useSprintBoard(projectId, active.data?.id)
 
   function handleOpenTodo(todo: Todo) {
     setSelectedTodoId(todo.id)

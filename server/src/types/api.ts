@@ -15,10 +15,12 @@
 
 export type ErrorCode =
   | 'VALIDATION_ERROR' // 400 — body/query failed validation; see `details`
+  | 'FORBIDDEN' // 403
   | 'UNAUTHORIZED' // 401 — missing/expired token, or wrong email/password on login
   | 'NOT_FOUND' // 404 — resource does not exist or belongs to another user
   | 'CONFLICT' // 409 — e.g. email already used, a sprint is already active
   | 'RATE_LIMITED' // 429 — too many requests (auth and AI routes)
+  | 'EMAIL_UNAVAILABLE'
   | 'AI_ERROR' // 502 — the AI provider failed or returned something unusable
   | 'INTERNAL_ERROR'; // 500
 
@@ -71,7 +73,34 @@ export interface MeResponse {
 
 // ───────────────────────────── Projects ─────────────────────────────
 
+export type ProjectRole = 'owner' | 'admin' | 'member';
+export type InvitationRole = Exclude<ProjectRole, 'owner'>;
+export type InvitationStatus = 'pending' | 'accepted' | 'declined' | 'revoked' | 'expired';
+
+export interface ProjectMemberView {
+  userId: string;
+  name: string;
+  role: ProjectRole;
+  joinedAt: string;
+}
+
+export interface ProjectInvitationView {
+  id: string;
+  projectId: string;
+  email: string;
+  role: InvitationRole;
+  inviterId: string;
+  status: InvitationStatus;
+  createdAt: string;
+  expiresAt: string;
+  resolvedAt: string | null;
+  projectName?: string;
+}
+
+export interface ProjectListResponse { projects: (ProjectWithStats & { role: ProjectRole })[] }
+
 export interface Project {
+  role?: ProjectRole;
   id: string;
   name: string;
   /** 2–6 uppercase letters, used to build todo keys, e.g. "KAN" → "KAN-12". */

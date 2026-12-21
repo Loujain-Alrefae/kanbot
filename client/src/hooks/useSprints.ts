@@ -1,5 +1,6 @@
 import { useMutation, useQuery } from "@tanstack/react-query"
 import { toast } from "sonner"
+import { useRequireProjectPermission } from "@/features/projects/useProjectPermissions"
 import { sprintsApi } from "@/api/sprints"
 import type {
   CompleteSprintRequest,
@@ -12,7 +13,7 @@ import { useInvalidateWork } from "./useInvalidateWork"
 export const sprintKeys = {
     list: (projectId: string) => ["sprints", projectId] as const,
     /* Starts with ["sprints"], so the shared invalidation after any todo/sprint change refreshes the board too. */
-    board: (sprintId: string) => ["sprints", "board", sprintId] as const,
+    board: (projectId: string, sprintId: string) => ["sprints", projectId, "board", sprintId] as const,
 }
 
 export function useSprints(projectId: string | undefined) {
@@ -37,18 +38,19 @@ export function useActiveSprint(projectId: string | undefined) {
     }
 
 /* The board of one sprint. The id comes from useActiveSprint, so this waits for it (one unavoidable hop). */
-export function useSprintBoard(sprintId: string | undefined) {
+export function useSprintBoard(projectId: string, sprintId: string | undefined) {
     return useQuery({
-        queryKey: sprintKeys.board(sprintId ?? ""),
+        queryKey: sprintKeys.board(projectId, sprintId ?? ""),
         queryFn: ({ signal }) => sprintsApi.board(sprintId as string, signal),
         enabled: Boolean(sprintId),
     })
 }
 
 export function useCreateSprint(projectId: string) {
+    const requirePermission = useRequireProjectPermission(projectId)
     const invalidate = useInvalidateWork()
     return useMutation({
-        mutationFn: (body: CreateSprintRequest) => sprintsApi.create(projectId, body),
+        mutationFn: (body: CreateSprintRequest) => { requirePermission("sprint"); return sprintsApi.create(projectId, body) },
         onSuccess: () => {
         toast.success("Sprint created")
         return invalidate()
@@ -57,9 +59,10 @@ export function useCreateSprint(projectId: string) {
 }
 
 export function useUpdateSprint() {
+    const requirePermission = useRequireProjectPermission()
     const invalidate = useInvalidateWork()
     return useMutation({
-        mutationFn: ({ id, body }: { id: string; body: UpdateSprintRequest }) => sprintsApi.update(id, body),
+        mutationFn: ({ id, body }: { id: string; body: UpdateSprintRequest }) => { requirePermission("sprint"); return sprintsApi.update(id, body) },
         onSuccess: () => {
         toast.success("Sprint updated")
         return invalidate()
@@ -68,9 +71,10 @@ export function useUpdateSprint() {
 }
 
 export function useDeleteSprint() {
+    const requirePermission = useRequireProjectPermission()
     const invalidate = useInvalidateWork()
     return useMutation({
-        mutationFn: (id: string) => sprintsApi.remove(id),
+        mutationFn: (id: string) => { requirePermission("sprint"); return sprintsApi.remove(id) },
         onSuccess: () => {
         toast.success("Sprint deleted. Its todos are back in the backlog.")
         return invalidate()
@@ -81,9 +85,10 @@ export function useDeleteSprint() {
 
 /* No toast here: the page that starts the sprint shows it and navigates to the board. */
 export function useStartSprint() {
+    const requirePermission = useRequireProjectPermission()
     const invalidate = useInvalidateWork()
     return useMutation({
-        mutationFn: ({ id, body }: { id: string; body?: StartSprintRequest }) => sprintsApi.start(id, body),
+        mutationFn: ({ id, body }: { id: string; body?: StartSprintRequest }) => { requirePermission("sprint"); return sprintsApi.start(id, body) },
         onSuccess: () => invalidate(),
     })
 }
@@ -91,9 +96,10 @@ export function useStartSprint() {
 /* No toast and no onError: the complete dialog knows the sprint name, shows server errors inside itself,
    and navigates after the fresh data has arrived (the promise returned here). */
 export function useCompleteSprint() {
+    const requirePermission = useRequireProjectPermission()
     const invalidate = useInvalidateWork()
     return useMutation({
-        mutationFn: ({ id, body }: { id: string; body: CompleteSprintRequest }) => sprintsApi.complete(id, body),
+        mutationFn: ({ id, body }: { id: string; body: CompleteSprintRequest }) => { requirePermission("sprint"); return sprintsApi.complete(id, body) },
         onSuccess: () => invalidate(),
     })
 }

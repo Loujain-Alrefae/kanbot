@@ -14,7 +14,7 @@ import { gate, now, owner, project, sprint, testFile, todo, withDeadline } from 
 const host = '127.0.0.1';
 const listen = { host, port: 0 };
 const active = sprint('Existing active', { status: 'active', startedAt: now });
-const task = todo('Existing item', { sprintId: active.id });
+const task = todo('Existing item', { sprintId: active.id, storyPoints: 3 });
 const empty: Data = { users: [], projects: [], sprints: [], todos: [] };
 const populated: Data = { users: [owner], projects: [project], sprints: [active], todos: [task] };
 
@@ -274,7 +274,7 @@ test('CP5 unified composition, startup, and full HTTP application', async (t) =>
       release.release();
       assert.deepEqual(await withDeadline(pending), { error: { code: 'NOT_FOUND', message: 'Sprint not found' } });
       assert.equal(await readFile(f.file, 'utf8'), image);
-      assert.equal(app.scopes.length, 2);
+      assert.deepEqual(app.scopes, [{ kind: 'owner', ownerId: owner.id, projectId: project.id }]);
     } finally { release.release(); await pending.catch(() => {}); await app.runtime.shutdown(); }
   });
 
@@ -345,8 +345,8 @@ test('CP5 unified composition, startup, and full HTTP application', async (t) =>
         read: (tx) => ({
           ...tx,
           async findUserById(...args) { if (phase === 'auth') await hold(); return tx.findUserById(...args); },
-          async findOwnedProject(...args) { if (phase === 'board') await hold(); return tx.findOwnedProject(...args); },
-          async findOwnedTodo(...args) { if (phase === 'before-write') await hold(); return tx.findOwnedTodo(...args); },
+          async findProject(...args) { if (phase === 'board') await hold(); return tx.findProject(...args); },
+          async findTodoProject(...args) { if (phase === 'before-write') await hold(); return tx.findTodoProject(...args); },
         }),
         faults: { async replace(source, target) { if (phase === 'persistence') await hold(); await rename(source, target); } },
       });

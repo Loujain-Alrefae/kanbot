@@ -12,7 +12,7 @@ export function PasswordField({ className, ...props }: ComponentProps<typeof Inp
             onClick={() => setVisible((v) => !v)}
             aria-pressed={visible}
             aria-label={visible ? "Hide password" : "Show password"}
-            className="absolute inset-y-0 right-0 rounded-md px-3 text-sm text-muted-foreground hover:text-foreground focus-visible:text-foreground"
+            className="absolute inset-y-0 right-0 rounded-md px-3 text-sm text-muted-foreground hover:text-foreground focus-visible:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
         >
             {visible ? "Hide" : "Show"}
         </button>

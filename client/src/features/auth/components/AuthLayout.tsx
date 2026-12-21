@@ -1,4 +1,4 @@
-import type { ReactNode } from "react"
+import { useEffect, useRef, type ReactNode } from "react"
 import icon from "@/assets/kanbot-icon.svg"
 import { ThemeToggle } from "@/components/ThemeToggle"
 
@@ -6,25 +6,29 @@ interface AuthLayoutProps {
     title: string
     subtitle: string
     children: ReactNode
-    footer: ReactNode
+    footer?: ReactNode
+    focusHeading?: boolean
 }
 
-export function AuthLayout({ title, subtitle, children, footer }: AuthLayoutProps) {
+export function AuthLayout({ title, subtitle, children, footer, focusHeading = true }: AuthLayoutProps) {
+    const heading = useRef<HTMLHeadingElement>(null)
+    useEffect(() => { if (focusHeading) heading.current?.focus({ preventScroll: true }) }, [title, focusHeading])
+
     return (
         <main className="relative flex min-h-dvh items-center justify-center p-4 py-8">
         <ThemeToggle
             variant="outline"
             className="absolute top-[max(1rem,env(safe-area-inset-top))] right-4 size-10"
         />
-        <section className="w-full max-w-md rounded-2xl border bg-card p-8 text-card-foreground">
+        <section className="w-full max-w-md rounded-2xl border bg-card p-6 text-card-foreground sm:p-8">
             <div className="flex items-center justify-center gap-2.5">
             <img src={icon} alt="" width={32} height={32} />
             <span className="font-display text-2xl font-extrabold tracking-tight">Kanbot</span>
             </div>
-            <h1 className="mt-6 text-center text-2xl font-extrabold tracking-tight">{title}</h1>
+            <h1 ref={heading} tabIndex={-1} className="mt-6 text-center text-2xl font-extrabold tracking-tight">{title}</h1>
             <p className="mb-6 mt-1 text-center text-sm text-muted-foreground">{subtitle}</p>
             {children}
-            <p className="mt-6 text-center text-sm text-muted-foreground">{footer}</p>
+            {footer && <p className="mt-6 text-center text-sm text-muted-foreground">{footer}</p>}
         </section>
         </main>
     )

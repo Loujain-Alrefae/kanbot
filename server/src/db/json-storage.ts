@@ -5,7 +5,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { parseJsonData } from './json-data.js';
 import { assertStorageText } from './storage-text.js';
 import { readJsonTransaction, writeJsonTransaction } from './json-transaction.js';
-import type { Data } from './records.js';
+import type { JsonData as Data } from './records.js';
 import { StorageError, type ReadTx, type Storage, type WriteScope, type WriteTx } from './storage.js';
 
 /** Hooks for exercising failure paths without touching the application store. */

@@ -1,16 +1,19 @@
 import { Link } from "react-router"
 import { MoreHorizontal, Pencil, Trash2 } from "lucide-react"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger} from "@/components/ui/dropdown-menu"
-import type { ProjectWithStats } from "@/types/api"
+import type { ProjectListEntry } from "@/types/api"
+
+import { canProject } from "../permissions"
+import { ProjectRoleBadge } from "./ProjectRoleBadge"
 
 interface ProjectCardProps {
-    project: ProjectWithStats
-    onEdit: (project: ProjectWithStats) => void
-    onDelete: (project: ProjectWithStats) => void
+    project: ProjectListEntry
+    onEdit: (project: ProjectListEntry) => void
+    onDelete: (project: ProjectListEntry) => void
 }
 
 export function ProjectCard({ project, onEdit, onDelete }: ProjectCardProps) {
-    const { stats } = project
+    const { stats, role } = project
     const sprintText = stats.activeSprint ? `${stats.activeSprint.name} active` : "No active sprint"
 
     return (
@@ -35,10 +38,10 @@ export function ProjectCard({ project, onEdit, onDelete }: ProjectCardProps) {
             </h2>
             <span className="mt-1 inline-block rounded bg-foreground px-1.5 py-0.5 text-xs font-semibold text-background">
                 {project.key}
-            </span>
+            </span>{" "}<ProjectRoleBadge role={role} />
             </div>
 
-            <DropdownMenu>
+            {canProject(role, "editProject") && <DropdownMenu>
             <DropdownMenuTrigger
                 aria-label={`Actions for ${project.name}`}
                 className="relative z-10 -mr-1.5 -mt-1.5 flex size-8 items-center justify-center rounded-lg text-muted-foreground outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/40"
@@ -50,12 +53,12 @@ export function ProjectCard({ project, onEdit, onDelete }: ProjectCardProps) {
                 <Pencil className="size-4" aria-hidden="true" />
                 Edit
                 </DropdownMenuItem>
-                <DropdownMenuItem className="text-destructive" onClick={() => onDelete(project)}>
+                {canProject(role, "manageProject") && <DropdownMenuItem className="text-destructive" onClick={() => onDelete(project)}>
                 <Trash2 className="size-4" aria-hidden="true" />
                 Delete
-                </DropdownMenuItem>
+                </DropdownMenuItem>}
             </DropdownMenuContent>
-            </DropdownMenu>
+            </DropdownMenu>}
         </div>
 
         <p className="mt-4 line-clamp-2 min-h-10 text-sm text-muted-foreground">

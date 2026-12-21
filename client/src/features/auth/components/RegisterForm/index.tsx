@@ -1,125 +1,62 @@
-import { useState } from "react"
 import { useForm } from "react-hook-form"
 import { zodResolver } from "@hookform/resolvers/zod"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { fieldErrors } from "@/api/client"
 import { PasswordField } from "../PasswordField"
-import { useRegister } from "../../hooks/useRegister"
 import { registerSchema, type RegisterValues } from "./config"
 
-const SERVER_FIELDS = ["name", "email", "password"] as const
-type ServerField = (typeof SERVER_FIELDS)[number]
+interface RegisterFormProps {
+    email?: string
+    pending: boolean
+    blocked?: boolean
+    onSubmit(values: RegisterValues): void
+}
 
-export function RegisterForm() {
-    const registerUser = useRegister()
-    const [formError, setFormError] = useState<string | null>(null)
-
-    const {
-        register,
-        handleSubmit,
-        setError,
-        formState: { errors },
-    } = useForm<RegisterValues>({
+export function RegisterForm({ email, pending, blocked, onSubmit }: RegisterFormProps) {
+    const { register, handleSubmit, formState: { errors } } = useForm<RegisterValues>({
         resolver: zodResolver(registerSchema),
-        defaultValues: { name: "", email: "", password: "", confirmPassword: "" },
-    })
-
-    const onSubmit = handleSubmit(({ name, email, password }) => {
-        setFormError(null)
-        registerUser.mutate(
-        { name, email, password },
-        {
-            onError: (err) => {
-            // 409 and validation errors arrive as details[]: show them under the matching field (AUTH-1).
-            let matched = false
-            for (const [field, message] of Object.entries(fieldErrors(err))) {
-                if ((SERVER_FIELDS as readonly string[]).includes(field)) {
-                setError(field as ServerField, { message })
-                matched = true
-                }
-            }
-            if (!matched) setFormError(err.message)
-            },
-        },
-        )
+        defaultValues: { email: email ?? "", name: "", password: "", confirmPassword: "" },
     })
 
     return (
-        <>
-        {formError && (
-            <div
-            role="alert"
-            className="mb-4 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
-            >
-            {formError}
-            </div>
-        )}
-
-        <form onSubmit={onSubmit} noValidate className="space-y-5">
+        <form onSubmit={handleSubmit(onSubmit)} noValidate className="space-y-5">
             <div className="space-y-2">
-            <label htmlFor="name" className="text-sm font-medium">Name</label>
-            <Input
-                id="name"
-                autoComplete="name"
-                placeholder="Your name"
-                className="h-11"
-                aria-invalid={errors.name ? true : undefined}
-                aria-describedby={errors.name ? "name-error" : undefined}
-                {...register("name")}
-            />
-            {errors.name && <p id="name-error" className="text-sm text-destructive">{errors.name.message}</p>}
+                <label htmlFor="registration-name" className="text-sm font-medium">Full name</label>
+                <Input id="registration-name" autoComplete="name" className="h-11"
+                    aria-invalid={Boolean(errors.name)} aria-describedby={errors.name ? "registration-name-error" : undefined}
+                    {...register("name")} />
+                {errors.name && <p id="registration-name-error" className="text-sm text-destructive">{errors.name.message}</p>}
             </div>
 
-            <div className="space-y-1.5">
-            <label htmlFor="email" className="text-sm font-medium">Email</label>
-            <Input
-                id="email"
-                type="email"
-                autoComplete="email"
-                placeholder="you@example.com"
-                className="h-11"
-                aria-invalid={errors.email ? true : undefined}
-                aria-describedby={errors.email ? "email-error" : undefined}
-                {...register("email")}
-            />
-            {errors.email && <p id="email-error" className="text-sm text-destructive">{errors.email.message}</p>}
+            <div className="space-y-2">
+                <label htmlFor="registration-email" className="text-sm font-medium">Email address</label>
+                <Input id="registration-email" type="email" autoComplete="email" className="h-11"
+                    aria-invalid={Boolean(errors.email)} aria-describedby={errors.email ? "registration-email-error" : undefined}
+                    {...register("email")} />
+                {errors.email && <p id="registration-email-error" className="text-sm text-destructive">{errors.email.message}</p>}
             </div>
 
-            <div className="space-y-1.5">
-            <label htmlFor="password" className="text-sm font-medium">Password</label>
-            <PasswordField
-                id="password"
-                autoComplete="new-password"
-                placeholder="At least 8 characters"
-                aria-invalid={errors.password ? true : undefined}
-                aria-describedby="password-hint"
-                {...register("password")}
-            />
-            {errors.password && 
-                <p id="password-hint" className="text-sm text-destructive">{errors.password.message}</p>
-            }
+            <div className="space-y-2">
+                <label htmlFor="registration-password" className="text-sm font-medium">Password</label>
+                <PasswordField id="registration-password" autoComplete="new-password" aria-invalid={Boolean(errors.password)}
+                    aria-describedby={errors.password ? "registration-password-hint registration-password-error" : "registration-password-hint"}
+                    {...register("password")} />
+                <p id="registration-password-hint" className="text-sm text-muted-foreground">Use 8 to 200 characters.</p>
+                {errors.password && <p id="registration-password-error" className="text-sm text-destructive">{errors.password.message}</p>}
             </div>
 
-            <div className="space-y-1.5">
-            <label htmlFor="confirmPassword" className="text-sm font-medium">Confirm password</label>
-            <PasswordField
-                id="confirmPassword"
-                autoComplete="new-password"
-                placeholder="Repeat your password"
-                aria-invalid={errors.confirmPassword ? true : undefined}
-                aria-describedby={errors.confirmPassword ? "confirm-error" : undefined}
-                {...register("confirmPassword")}
-            />
-            {errors.confirmPassword && (
-                <p id="confirm-error" className="text-sm text-destructive">{errors.confirmPassword.message}</p>
-            )}
+            <div className="space-y-2">
+                <label htmlFor="registration-confirm-password" className="text-sm font-medium">Confirm password</label>
+                <PasswordField id="registration-confirm-password" autoComplete="new-password"
+                    aria-invalid={Boolean(errors.confirmPassword)}
+                    aria-describedby={errors.confirmPassword ? "registration-confirm-error" : undefined}
+                    {...register("confirmPassword")} />
+                {errors.confirmPassword && <p id="registration-confirm-error" className="text-sm text-destructive">{errors.confirmPassword.message}</p>}
             </div>
 
-            <Button type="submit" className="h-11 w-full" disabled={registerUser.isPending}>
-            {registerUser.isPending ? "Creating account…" : "Create account"}
+            <Button type="submit" className="h-11 w-full" disabled={pending || blocked}>
+                {pending ? "Creating account…" : "Create account"}
             </Button>
         </form>
-        </>
     )
 }

@@ -5,14 +5,15 @@ import { currentUser } from '../middleware/auth.js';
 import { parse } from '../middleware/validate.js';
 import { trackHandler } from '../request-work.js';
 import {
-  readOwnedProject,
-  readOwnedSprint,
-  readOwnedTodo,
+  readAccessibleProject,
+  readAccessibleSprint,
+  readAccessibleTodo,
   readProjectWithStats,
   readSprintWithStats,
 } from '../services/board-read.service.js';
+import { projectRoleFor } from '../services/project-authorization.js';
 import { byOrder, toSprint, toTodo } from '../services/board-views.js';
-import { TODO_STATUSES, type SprintBoardResponse, type SprintListResponse, type Todo, type TodoListResponse, type TodoStatus } from '../types/api.js';
+import { TODO_STATUSES, type ProjectListResponse, type SprintBoardResponse, type SprintListResponse, type Todo, type TodoListResponse, type TodoStatus } from '../types/api.js';
 import { priority, status, todoType } from './schemas.js';
 
 const statusRank = Object.fromEntries(TODO_STATUSES.map((s, i) => [s, i])) as Record<TodoStatus, number>;
@@ -30,27 +31,33 @@ export function createBoardReadRouter(storage: Storage) {
   const router = Router();
 
   router.get('/projects', trackHandler(async (req, res) => {
-    const ownerId = currentUser(req).id;
+    const actorId = currentUser(req).id;
     const projects = await storage.read(async (tx) => {
-      const owned = await tx.listOwnedProjects(ownerId);
+      const owned = await tx.listOwnedProjects(actorId);
       const views = [];
-      for (const project of owned) views.push(await readProjectWithStats(tx, project));
-      return views;
+      for (const project of owned) views.push({ ...await readProjectWithStats(tx, project), role: 'owner' as const });
+      for (const id of await tx.listMemberProjectIds(actorId)) {
+        const role = await projectRoleFor(tx, actorId, id);
+        if (!role) continue;
+        const project = await tx.findProject(id);
+        if (project) views.push({ ...await readProjectWithStats(tx, project), role });
+      }
+      return views.sort((left, right) => right.updatedAt.localeCompare(left.updatedAt));
     });
-    res.json({ projects });
+    res.json({ projects } satisfies ProjectListResponse);
   }));
 
   router.get('/projects/:projectId', trackHandler(async (req, res) => {
-    const ownerId = currentUser(req).id;
+    const actorId = currentUser(req).id;
     const project = await storage.read(async (tx) =>
-      readProjectWithStats(tx, await readOwnedProject(tx, ownerId, req.params.projectId)));
+      readProjectWithStats(tx, await readAccessibleProject(tx, actorId, req.params.projectId)));
     res.json({ project });
   }));
 
   router.get('/projects/:projectId/sprints', trackHandler(async (req, res) => {
-    const ownerId = currentUser(req).id;
+    const actorId = currentUser(req).id;
     const sprints = await storage.read(async (tx) => {
-      const project = await readOwnedProject(tx, ownerId, req.params.projectId);
+      const project = await readAccessibleProject(tx, actorId, req.params.projectId);
       const rows = await tx.listProjectSprints(project.id);
       const views = [];
       for (const sprint of rows) views.push(await readSprintWithStats(tx, sprint));
@@ -60,16 +67,16 @@ export function createBoardReadRouter(storage: Storage) {
   }));
 
   router.get('/sprints/:sprintId', trackHandler(async (req, res) => {
-    const ownerId = currentUser(req).id;
+    const actorId = currentUser(req).id;
     const sprint = await storage.read(async (tx) =>
-      readSprintWithStats(tx, await readOwnedSprint(tx, ownerId, req.params.sprintId)));
+      readSprintWithStats(tx, await readAccessibleSprint(tx, actorId, req.params.sprintId)));
     res.json({ sprint });
   }));
 
   router.get('/sprints/:sprintId/todos', trackHandler(async (req, res) => {
-    const ownerId = currentUser(req).id;
+    const actorId = currentUser(req).id;
     const board = await storage.read(async (tx) => {
-      const sprint = await readOwnedSprint(tx, ownerId, req.params.sprintId);
+      const sprint = await readAccessibleSprint(tx, actorId, req.params.sprintId);
       const todos = await tx.listOrderedTodos(sprint.projectId, sprint.id);
       const columns = Object.fromEntries(TODO_STATUSES.map((s) => [s, [] as Todo[]])) as Record<TodoStatus, Todo[]>;
       for (const todo of todos) columns[todo.status].push(toTodo(todo));
@@ -79,9 +86,9 @@ export function createBoardReadRouter(storage: Storage) {
   }));
 
   router.get('/projects/:projectId/todos', trackHandler(async (req, res) => {
-    const ownerId = currentUser(req).id;
+    const actorId = currentUser(req).id;
     const todos = await storage.read(async (tx) => {
-      const project = await readOwnedProject(tx, ownerId, req.params.projectId);
+      const project = await readAccessibleProject(tx, actorId, req.params.projectId);
       const q = parse(listQuery, req.query);
       const search = q.search?.toLowerCase();
       const rows = await tx.listProjectTodos(project.id, q.sprintId === 'backlog' ? null : q.sprintId);
@@ -101,8 +108,8 @@ export function createBoardReadRouter(storage: Storage) {
   }));
 
   router.get('/todos/:todoId', trackHandler(async (req, res) => {
-    const ownerId = currentUser(req).id;
-    const todo = await storage.read(async (tx) => toTodo(await readOwnedTodo(tx, ownerId, req.params.todoId)));
+    const actorId = currentUser(req).id;
+    const todo = await storage.read(async (tx) => toTodo(await readAccessibleTodo(tx, actorId, req.params.todoId)));
     res.json({ todo });
   }));
 

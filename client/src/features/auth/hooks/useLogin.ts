@@ -3,10 +3,16 @@ import { authApi } from "@/api/auth"
 import { useAuthStore } from "@/store/auth.store"
 import type { LoginRequest } from "@/types/api"
 
-export function useLogin() {
-    const setSession = useAuthStore((s) => s.setSession)
+export function useLogin(destination: string) {
     return useMutation({
-        mutationFn: (body: LoginRequest) => authApi.login(body),
-        onSuccess: (res) => setSession(res.token, res.user),
+        retry: false,
+        mutationFn: async (body: LoginRequest) => {
+            const version = useAuthStore.getState().sessionVersion
+            const session = await authApi.login(body)
+            const current = useAuthStore.getState()
+            if (current.sessionVersion !== version) return false
+            current.setSession(session.token, session.user, destination)
+            return true
+        },
     })
 }

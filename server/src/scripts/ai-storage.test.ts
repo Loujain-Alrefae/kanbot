@@ -405,9 +405,11 @@ test('CP4 isolated AI HTTP, local provider and JSON storage', async (t) => {
           });
         }
         const before = await f.bytes();
+        const writesBefore = f.activity.scopes.length;
         step.answer('Late result');
         assert.deepEqual(await withDeadline(pending), expected === 409 ? plannedError : notFound('Sprint'));
-        assert.deepEqual(f.activity.scopes.at(-1), projectScope);
+        if (change === 'project deleted') assert.equal(f.activity.scopes.length, writesBefore);
+        else assert.deepEqual(f.activity.scopes.at(-1), projectScope);
         assert.deepEqual(await f.bytes(), before);
       } finally { step.fail(); await pending.catch(() => {}); }
     });

@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import type { PoolClient } from 'pg';
 import { readPostgresTestConfig } from '../db/postgres/config.js';
-import { migrateTestSchema, readMigrations } from '../db/postgres/migrate.js';
+import { migrateTestSchema, readInitialMigration, readMigrations } from '../db/postgres/migrate.js';
 import { createPostgresPool, inPostgresTransaction, withPostgresClient } from '../db/postgres/pool.js';
 import { withPostgresTestSchema, type PostgresTestSchema } from '../db/postgres/test-database.js';
 import { testFile } from './storage-fixtures.js';
@@ -142,7 +142,7 @@ test('B3.1 live PostgreSQL infrastructure and schema', async (t) => {
       });
 
       const directory = await testFile(t);
-      const initial = await readMigrations();
+      const initial = await readInitialMigration();
       const writeMigration = (name: string, sql: string) => writeFile(join(directory.directory, name), sql, { flag: 'wx' });
       await writeMigration(initial[0]!.filename, initial[0]!.sql);
       await writeMigration('002_transaction_probe.sql', 'CREATE TABLE transaction_probe (id integer PRIMARY KEY);');

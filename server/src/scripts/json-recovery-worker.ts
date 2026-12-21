@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { openJsonStorage, type JsonStorageFaults } from '../db/json-storage.js';
 import { addTodo, crashPhases, readRecoveryState, type CrashPhase } from './json-recovery-fixtures.js';
+import { waitForTestParent } from './child-process-fixtures.js';
 import { gate } from './storage-fixtures.js';
 
 function send(message: Record<string, unknown>) {
@@ -68,6 +69,7 @@ assert.equal(dirname(root), await realpath(tmpdir()));
 assert.ok(basename(root).startsWith('kanbot-b1-'));
 const file = join(root, 'db.json');
 assert.equal(await realpath(file), file, 'The target must be an existing direct child of the test directory.');
+await waitForTestParent();
 if (action === 'recover') await recover(file);
 else {
   const phase = crashPhases.find((value) => value === action);

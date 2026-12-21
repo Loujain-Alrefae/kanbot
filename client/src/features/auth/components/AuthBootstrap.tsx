@@ -10,23 +10,22 @@ import { useLogout } from "../hooks/useLogout"
 export function AuthBootstrap({ children }: { children: ReactNode }) {
     const token = useAuthStore((s) => s.token)
     const user = useAuthStore((s) => s.user)
+    const version = useAuthStore((s) => s.sessionVersion)
     const setUser = useAuthStore((s) => s.setUser)
     const logout = useLogout()
 
     // A token is persisted but the user is not: fetch it once (AUTH-3).
     const needsUser = Boolean(token && !user)
     const me = useQuery({
-        queryKey: ["auth", "me"],
-        queryFn: authApi.me,
+        queryKey: ["auth", "me", version],
+        queryFn: ({ signal }) => authApi.me(signal),
         enabled: needsUser,
         retry: false,
     })
 
     useEffect(() => {
-        if (me.data) setUser(me.data.user)
-    //throw new Error("test");
-
-    }, [me.data, setUser])
+        if (me.data && needsUser && useAuthStore.getState().sessionVersion === version) setUser(me.data.user)
+    }, [me.data, needsUser, setUser, version])
 
     if (!needsUser) return <>{children}</>
 

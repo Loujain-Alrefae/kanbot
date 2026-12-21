@@ -1,3 +1,5 @@
+import { BulkTodoDialog } from "../components/BulkTodoDialog"
+import { useProjectPermissions } from "@/features/projects/useProjectPermissions"
 import { useMemo, useState } from "react"
 import type { ReactNode } from "react"
 import { useParams } from "react-router"
@@ -29,6 +31,8 @@ export function BacklogPage() {
 }
 
 function BacklogView({ projectId }: { projectId: string }) {
+    const { can } = useProjectPermissions(projectId)
+    const [bulkOpen, setBulkOpen] = useState(false)
     const [filters, setFilters] = useState<FilterState>(EMPTY_FILTERS)
     const [selectedTodoId, setSelectedTodoId] = useState<string | null>(null)
     // { sprint: null } = creating, { sprint } = editing, null = closed.
@@ -152,6 +156,7 @@ function BacklogView({ projectId }: { projectId: string }) {
             filters={filters}
             onChange={updateFilters}
             onClear={() => setFilters(EMPTY_FILTERS)}
+            onBulkCreate={() => setBulkOpen(true)}
             onCreateSprint={() => setSprintDialog({ sprint: null })}
             />
 
@@ -169,10 +174,11 @@ function BacklogView({ projectId }: { projectId: string }) {
         {selectedTodoId && (
             <TodoDetailsDialog projectId={projectId} todoId={selectedTodoId} onClose={() => setSelectedTodoId(null)} />
         )}
-        {sprintDialog && (
+        {bulkOpen && can("editTodo") && <BulkTodoDialog projectId={projectId} onClose={() => setBulkOpen(false)} />}
+        {sprintDialog && can("sprint") && (
             <SprintDialog projectId={projectId} sprint={sprintDialog.sprint} onClose={() => setSprintDialog(null)} />
         )}
-        {startingSprint && (
+        {startingSprint && can("sprint") && (
             <StartSprintDialog
                 projectId={projectId}
                 sprint={startingSprint}

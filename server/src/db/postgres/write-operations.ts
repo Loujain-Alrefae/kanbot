@@ -1,4 +1,10 @@
 import type { PoolClient } from 'pg';
+import { deliveryUpdateColumns } from './invitation-delivery-grants.js';
+import { invitationDeliveryRow, invitationRow, invitedRole, memberRow } from '../project-team.js';
+import { registrationContextColumns, registrationOtpColumns, registrationUpdateColumns } from './registration-grants.js';
+import { parseRegistrationChallenge, requireRegistrationScope } from '../registration-challenge.js';
+import { parseEmailVerification, requireEmailWriteScope } from '../email-verification.js';
+import { verificationOtpColumns, verificationUpdateColumns } from './email-verification-grants.js';
 import { assertStorageText } from '../storage-text.js';
 import { StorageError, type ProjectPatch, type ReadTx, type SprintPatch, type TodoPatch, type WriteScope, type WriteTx } from '../storage.js';
 import { sprintCompletedStats, sprintSummary } from './read-rows.js';
@@ -20,12 +26,17 @@ function validateSprintHistory(changes: SprintPatch) {
 }
 
 export function createPostgresWriteTx(
-  client: PoolClient, schema: string, scope: WriteScope, perform: Perform, allowWrite: () => void,
+  client: PoolClient, schema: string, scope: WriteScope, perform: Perform, allowWrite: () => void, ownerMembership: boolean,
 ): Omit<WriteTx, keyof ReadTx> {
   const users = `"${schema}".users`;
   const projects = `"${schema}".projects`;
   const sprints = `"${schema}".sprints`;
   const todos = `"${schema}".todos`;
+  const verifications = `"${schema}".email_verifications`;
+  const registrations = `"${schema}".registration_challenges`;
+  const members = `"${schema}".project_members`;
+  const invitations = `"${schema}".project_invitations`;
+  const deliveries = `"${schema}".project_invitation_deliveries`;
   let verifiedProject = false;
 
   function mutate(sql: string, values: unknown[]) {
@@ -53,7 +64,7 @@ export function createPostgresWriteTx(
     return result.rows[0]?.user_id;
   }
   async function requireProject(id: string, ownerId?: string) {
-    if (scope.kind === 'registration' || scope.projectId !== id) {
+    if (scope.kind === 'registration' || scope.kind === 'email' || scope.projectId !== id) {
       throw new StorageError('WRITE_SCOPE', 'This operation requires the matching project write scope.');
     }
     if (verifiedProject && ownerId === undefined) return;
@@ -84,6 +95,80 @@ export function createPostgresWriteTx(
     return true;
   }
   return {
+    addProjectMember: (input) => write(input, async (input) => {
+      const row = memberRow.parse(input);
+      await requireProject(row.projectId);
+      invitedRole.parse(row.role);
+      await mutate(`INSERT INTO ${members} (project_id,user_id,role,joined_at) VALUES ($1,$2,$3,$4)`,
+        [row.projectId,row.userId,row.role,row.joinedAt]);
+    }),
+    setProjectMemberRole: (projectId, userId, role) => write([projectId,userId,role] as const, async ([projectId,userId,role]) => {
+      await requireProject(projectId);
+      const existing = await client.query(`SELECT role FROM ${members} WHERE project_id=$1 AND user_id=$2 AND role <> 'owner'`, [projectId,userId]);
+      if (!existing.rowCount) throw new StorageError('INVALID_RELATION', 'Project member not found.');
+      if (existing.rows[0].role !== invitedRole.parse(role)) {
+        await mutate(`UPDATE ${members} SET role=$3 WHERE project_id=$1 AND user_id=$2 AND role <> 'owner'`, [projectId,userId,role]);
+      }
+    }),
+    removeProjectMember: (projectId, userId) => write([projectId,userId] as const, async ([projectId,userId]) => {
+      await requireProject(projectId);
+      const result = await mutate(`DELETE FROM ${members} WHERE project_id=$1 AND user_id=$2 AND role <> 'owner'`, [projectId,userId]);
+      if (!result.rowCount) throw new StorageError('INVALID_RELATION', 'Project member not found.');
+    }),
+    insertInvitation: (input) => write(input, async (input) => {
+      const row = invitationRow.parse(input);
+      await requireProject(row.projectId);
+      await mutate(`INSERT INTO ${invitations} (id,project_id,email_normalized,role,invited_by_user_id,claimed_by_user_id,token_hash,status,created_at,expires_at,resolved_at)
+        VALUES ($1,$2,$3,$4,$5,$6,decode($7,'hex'),$8,$9,$10,$11)`,
+      [row.id,row.projectId,row.email,row.role,row.inviterId,row.claimantId,row.tokenHash,row.status,
+        new Date(row.createdAt),new Date(row.expiresAt),row.resolvedAt === null ? null : new Date(row.resolvedAt)]);
+    }),
+    resolveInvitation: (projectId, id, patch) => write([projectId,id,patch] as const, async ([projectId,id,patch]) => {
+      await requireProject(projectId);
+      const result = await mutate(`UPDATE ${invitations} SET claimed_by_user_id=$3,status=$4,resolved_at=$5
+        WHERE id=$1 AND project_id=$2 AND status='pending'`,
+        [id,projectId,patch.claimantId,patch.status,patch.resolvedAt === null ? null : new Date(patch.resolvedAt)]);
+      if (!result.rowCount) throw new StorageError('INVALID_RELATION', 'Pending invitation not found.');
+    }),
+    saveInvitationDelivery: (input) => write(input, async (input) => {
+      const row = invitationDeliveryRow.parse(input);
+      await requireProject(row.project_id);
+      const columns = ['invitation_id', ...deliveryUpdateColumns];
+      const result = await mutate(`INSERT INTO ${deliveries} (${columns.join(',')})
+        SELECT i.id,$3,$4,$5,$6,$7 FROM ${invitations} i WHERE i.id=$1 AND i.project_id=$2
+        ON CONFLICT (invitation_id) DO UPDATE SET ${deliveryUpdateColumns.map((column) => `${column}=EXCLUDED.${column}`).join(',')}`,
+      [row.invitation_id,row.project_id,row.sealed_token,row.delivery_status,row.next_attempt_at,row.lease_until,row.attempts]);
+      if (!result.rowCount) throw new StorageError('INVALID_RELATION', 'Invitation delivery does not belong to this project.');
+    }),
+    saveRegistration: (input) => write(input, async (input) => {
+      const row = parseRegistrationChallenge(input);
+      requireRegistrationScope(scope, row.email);
+      const updates = row.recovery_failed != null ? registrationContextColumns :
+        row.otp_failures == null ? registrationUpdateColumns : registrationOtpColumns;
+      const columns = ['email', ...updates] as const;
+      await mutate(`INSERT INTO ${registrations} (${columns.join(', ')})
+        VALUES (${columns.map((_, index) => '$' + (index + 1)).join(', ')})
+        ON CONFLICT (email) DO UPDATE SET ${updates.map((key) => `${key} = EXCLUDED.${key}`).join(', ')}`,
+      columns.map((key) => row[key]));
+    }),
+    saveEmailVerification: (input) => write(input, async (input) => {
+      const row = parseEmailVerification(input);
+      requireEmailWriteScope(scope, row);
+      const updates = row.otp_failures == null ? verificationUpdateColumns : verificationOtpColumns;
+      const columns = ['user_id', 'email', ...updates] as const;
+      const values = columns.map((key) => row[key]);
+      try {
+        const result = await mutate(`INSERT INTO ${verifications} (${columns.join(', ')})
+          VALUES (${columns.map((_, index) => '$' + (index + 1)).join(', ')})
+          ON CONFLICT (user_id) DO UPDATE SET
+          ${updates.map((key) => `${key} = EXCLUDED.${key}`).join(', ')}
+          WHERE email_verifications.email = EXCLUDED.email`, values);
+        if (!result.rowCount) throw new StorageError('INVALID_RELATION', 'Verification account does not match.');
+      } catch (error) {
+        if (error instanceof StorageError) throw error;
+        throw new StorageError('INVALID_RELATION', 'Email verification state could not be saved.');
+      }
+    }),
     insertUser: (user) => write(user, async (user) => {
       if (scope.kind !== 'registration' || scope.email !== user.email) {
         throw new StorageError('WRITE_SCOPE', 'This operation requires the matching registration scope.');
@@ -102,6 +187,8 @@ export function createPostgresWriteTx(
       await mutate(`INSERT INTO ${projects} (id,user_id,name,key,description,next_todo_number,next_sprint_number,created_at,updated_at)
         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
         [p.id,p.userId,p.name,p.key,p.description,p.nextTodoNumber,p.nextSprintNumber,p.createdAt,p.updatedAt]);
+      if (ownerMembership) await mutate(`INSERT INTO "${schema}".project_members (project_id,user_id,role,joined_at)
+        VALUES ($1,$2,'owner',$3)`, [p.id, p.userId, p.createdAt]);
     }),
     updateProject: (id, changes) => write([id, changes] as const, async ([id, changes]) => {
       const ownerId = await projectOwner(id);

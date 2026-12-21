@@ -1,3 +1,4 @@
+import { useProjectPermissions } from "@/features/projects/useProjectPermissions"
 import { useEffect, useRef } from "react"
 import { format } from "date-fns"
 import { RefreshCw } from "lucide-react"
@@ -20,22 +21,26 @@ interface SprintSummaryProps {
 
 /* The summary area, shared by the board dialog and the sprint history page. */
 export function SprintSummary({ sprint, autoGenerate = false }: SprintSummaryProps) {
-    const summarize = useSprintSummary()
+    const { can } = useProjectPermissions(sprint.projectId)
+    const mayGenerate = can("aiSummary")
+    const summarize = useSprintSummary(sprint.projectId)
     const { mutate } = summarize
     const autoStarted = useRef(false)
 
     // The newest generation wins; after a reload the saved one comes from the sprint itself.
-    const summary = summarize.data?.summary ?? sprint.summary
+    const summary = (mayGenerate ? summarize.data?.summary : undefined) ?? sprint.summary
     const canSummarize = sprint.status !== "planned" // a planned sprint answers 409
-    const pending = summarize.isPending
+    const pending = mayGenerate && summarize.isPending
+    const error = mayGenerate ? summarize.error : null
 
     useEffect(() => {
-        if (!autoGenerate || !canSummarize || summary || autoStarted.current) return
+        if (!mayGenerate || !autoGenerate || !canSummarize || summary || autoStarted.current) return
         autoStarted.current = true // one automatic request per mount
         mutate(sprint.id)
-    }, [autoGenerate, canSummarize, summary, sprint.id, mutate])
+    }, [mayGenerate, autoGenerate, canSummarize, summary, sprint.id, mutate])
 
     function generate() {
+        if (!mayGenerate || !canSummarize || pending) return
         mutate(sprint.id)
     }
 
@@ -51,7 +56,7 @@ export function SprintSummary({ sprint, autoGenerate = false }: SprintSummaryPro
             </h3>
             <AiBadge />
             </div>
-            {canSummarize && summary && (
+            {mayGenerate && canSummarize && summary && (
             <Button type="button" variant="outline" size="sm" onClick={generate} disabled={pending}>
                 <RefreshCw className={pending ? "size-4 animate-spin" : "size-4"} aria-hidden="true" />
                 Regenerate
@@ -59,7 +64,7 @@ export function SprintSummary({ sprint, autoGenerate = false }: SprintSummaryPro
             )}
         </div>
 
-        {!canSummarize ? (
+        {!canSummarize && !summary ? (
             <p className="text-sm text-muted-foreground">Summaries are available once the sprint starts.</p>
         ) : (
             <>
@@ -75,7 +80,7 @@ export function SprintSummary({ sprint, autoGenerate = false }: SprintSummaryPro
                 </div>
             )}
 
-            {summarize.isError && !pending && <AiError error={summarize.error} onRetry={generate} />}
+            {error && !pending && <AiError error={error} onRetry={generate} />}
 
             {!pending && summary && (
                 <>
@@ -87,12 +92,12 @@ export function SprintSummary({ sprint, autoGenerate = false }: SprintSummaryPro
                 </>
             )}
 
-            {!pending && !summary && !summarize.isError && (
+            {!pending && !summary && !error && (
                 <div className="flex flex-wrap items-center gap-3">
-                <p className="text-sm text-muted-foreground">No summary yet.</p>
-                <AiButton size="sm" onClick={generate}>
+                <p className="text-sm text-muted-foreground">No sprint summary has been generated yet.</p>
+                {mayGenerate && canSummarize && <AiButton size="sm" onClick={generate}>
                     Generate summary
-                </AiButton>
+                </AiButton>}
                 </div>
             )}
 

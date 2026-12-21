@@ -129,7 +129,7 @@ test('CP2 board reads with the JSON adapter and isolated HTTP fixtures', async (
         id: project.id, key: project.key, name: project.name, description: '',
         createdAt: now, updatedAt: now, stats: { backlogCount: 2, totalTodos: 7, activeSprint: activeSummary },
       };
-      assert.deepEqual(projects[1], expected);
+      assert.deepEqual(projects[1], { ...expected, role: 'owner' });
       assert.deepEqual(await f.get(projectPath), { project: expected });
       assert.equal(reads, 4);
       const stored = await f.storage.read((tx) => tx.findOwnedProject(owner.id, project.id));

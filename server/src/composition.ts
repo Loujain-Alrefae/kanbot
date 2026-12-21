@@ -8,7 +8,7 @@ import { openJsonStorage } from './db/json-storage.js';
 import { readRuntimePostgresConfig, readStorageMode, testDatabaseName } from './db/postgres/config.js';
 import { createPostgresPool, withPostgresClient } from './db/postgres/pool.js';
 import { createPostgresReader, createPostgresStorage } from './db/postgres/reader.js';
-import { verifyLocalCutoverApplicationReadiness, verifyLocalFinalReadiness, verifyPostgresReadiness, verifyRealRehearsalReadiness } from './db/postgres/readiness.js';
+import { verifyProjectTeamsReadiness, verifyEmailOtpReadiness, verifyLocalCutoverApplicationReadiness, verifyLocalFinalReadiness, verifyPostgresReadiness, verifyRealRehearsalReadiness } from './db/postgres/readiness.js';
 import { readRealRehearsalConfig, realRehearsal } from './db/postgres/real-rehearsal.js';
 import { localFinal, readLocalFinalConfig } from './db/postgres/local-final.js';
 import { assertLocalCutoverConfig } from './db/postgres/local-cutover.js';
@@ -24,6 +24,13 @@ import { createBoardReadRouter } from './routes/board-read.routes.js';
 import { createProjectsRouter } from './routes/projects.routes.js';
 import { createSprintsRouter } from './routes/sprints.routes.js';
 import { createTodosRouter } from './routes/todos.routes.js';
+import { readEmailConfig, type EmailConfig } from './email/config.js';
+import { BrevoEmailProvider, EmailService, MockEmailProvider, type EmailProvider } from './email/provider.js';
+import { createInvitationOutbox } from './email/project-invitations.js';
+import { createProjectTeamsRouter } from './routes/project-teams.routes.js';
+import { ProjectTeams } from './services/project-teams.js';
+import { EmailRegistration } from './email/registration.js';
+import { EmailVerification } from './email/verification.js';
 
 const serverDirectory = fileURLToPath(new URL('../', import.meta.url));
 const projectDirectory = dirname(resolve(serverDirectory));
@@ -77,9 +84,11 @@ interface ApplicationConfig {
   storage?: string;
   postgresTest?: PostgresTestSchema;
   observeTestPool?: (pool: Pool) => void;
+  testEmailProvider?: EmailProvider;
+  legacyTeamTestProfile?: true;
 }
 
-async function openPostgres(target: PostgresTestSchema | undefined, observe?: (pool: Pool) => void) {
+async function openPostgres(target: PostgresTestSchema | undefined, verificationEnabled: boolean, teamsEnabled: boolean, observe?: (pool: Pool) => void) {
   if (target && (env.NODE_ENV !== 'test' || !isOwnedPostgresTestSchema(target))) {
     throw new Error('An isolated PostgreSQL test target is required.');
   }
@@ -91,14 +100,20 @@ async function openPostgres(target: PostgresTestSchema | undefined, observe?: (p
     : (() => {
       const { connection, schema } = readRuntimePostgresConfig(env.DATABASE_URL, env.POSTGRES_SCHEMA);
       const localCutover = connection.database === localFinal.database;
+      if (localCutover && (verificationEnabled || teamsEnabled)) {
+        throw Object.assign(new Error('Email verification needs the approved local database upgrade.'),
+          { code: 'POSTGRES_MIGRATIONS_REQUIRED' });
+      }
       if (localCutover) assertLocalCutoverConfig(connection, schema);
       return { schema, database: connection.database, pool: createPostgresPool(connection), localCutover };
     })();
   try {
     if (target) observe?.(pool);
     if (localCutover) await verifyLocalCutoverApplicationReadiness(pool);
+    else if (verificationEnabled) await verifyEmailOtpReadiness(pool, schema, database);
+    else if (teamsEnabled) await verifyProjectTeamsReadiness(pool, schema, database);
     else await verifyPostgresReadiness(pool, schema, database);
-    return { storage: createPostgresStorage(pool, schema), localCutover };
+    return { storage: createPostgresStorage(pool, schema, { ownerMembership: verificationEnabled || teamsEnabled }), localCutover };
   } catch (error) {
     const startup = error instanceof Error && 'code' in error && typeof error.code === 'string' &&
       error.code.startsWith('POSTGRES_') ? error :
@@ -111,17 +126,23 @@ async function openPostgres(target: PostgresTestSchema | undefined, observe?: (p
 
 /** The lifecycle owns the returned storage as soon as preparation succeeds. */
 export async function prepareApplication(
-  { dataFile, listen = { port: env.PORT }, storage: selection = env.STORAGE, postgresTest, observeTestPool }: ApplicationConfig = {},
+  { dataFile, listen = { port: env.PORT }, storage: selection = env.STORAGE, postgresTest, observeTestPool, testEmailProvider, legacyTeamTestProfile }: ApplicationConfig = {},
   openStorage: (file: string) => Promise<Storage> = openJsonStorage,
 ): Promise<ApplicationResources> {
   const mode = readStorageMode(selection);
+  const email = readEmailConfig(process.env, env.NODE_ENV);
+  if (testEmailProvider && (env.NODE_ENV !== 'test' || email?.provider !== 'mock')) {
+    throw new Error('Injecting an email provider requires test mode and EMAIL_PROVIDER=mock.');
+  }
+  if (legacyTeamTestProfile && (env.NODE_ENV !== 'test' || !postgresTest)) throw new Error('An isolated historical fixture is required.');
   if (mode === 'postgres') {
-    const { storage, localCutover } = await openPostgres(postgresTest, observeTestPool);
-    return applicationResources(storage, localCutover ? { ...listen, host: localFinal.host } : listen);
+    const teams = !legacyTeamTestProfile && (Boolean(email) || process.env.PROJECT_TEAMS === 'true');
+    const { storage, localCutover } = await openPostgres(postgresTest, Boolean(email), teams, observeTestPool);
+    return applicationResources(storage, localCutover ? { ...listen, host: localFinal.host } : listen, email, testEmailProvider, teams);
   }
   if (dataFile === undefined && env.NODE_ENV === 'test' && !process.env.DATA_FILE?.trim()) throw unsafeTarget();
   const storage = await openStorage(await verifyTarget(dataFile ?? env.DATA_FILE));
-  return applicationResources(storage, listen);
+  return applicationResources(storage, listen, email, testEmailProvider, true);
 }
 
 /** Separate entry point for the approved loopback rehearsals. Never selected by STORAGE. */
@@ -169,18 +190,36 @@ async function prepareMigrationReader(connection: PostgresConfig, { schema, host
   }
 }
 
-function applicationResources(storage: Storage, listen: ApplicationResources['listen']): ApplicationResources {
+function applicationResources(storage: Storage, listen: ApplicationResources['listen'],
+  email?: EmailConfig, providerOverride?: EmailProvider, teamsEnabled = false): ApplicationResources {
+  const emailService = email && new EmailService(providerOverride ??
+    (email.provider === 'mock' ? new MockEmailProvider() : new BrevoEmailProvider(email.apiKey)), email.timeoutMs);
+  const verification = email && emailService && new EmailVerification(storage, emailService, email);
+  const registration = email && emailService && new EmailRegistration(storage, emailService, email);
+  const invitationConfig = teamsEnabled && email?.provider === 'mock' ? email : undefined;
+  const invitationOutbox = invitationConfig && emailService && createInvitationOutbox(storage, emailService, invitationConfig);
+  const teams = teamsEnabled ? createProjectTeamsRouter(new ProjectTeams(storage, invitationConfig?.encryptionKey)) : undefined;
   return {
     listen,
-    close: () => storage.close(),
-    createApp: () => createApp({
-      requireAuth: createRequireAuth(storage),
-      auth: createAuthRouter(storage),
-      board: createBoardReadRouter(storage),
-      projects: createProjectsRouter(storage),
-      sprints: createSprintsRouter(storage),
-      todos: createTodosRouter(storage),
-      ai: createAiRouter(storage),
-    }),
+    close: async () => {
+      await Promise.all([verification?.close(), registration?.close(), invitationOutbox?.close()]);
+      await storage.close();
+    },
+    createApp: () => {
+      const app = createApp({
+        requireAuth: createRequireAuth(storage),
+        auth: createAuthRouter(storage, verification, registration),
+        board: createBoardReadRouter(storage),
+        projects: createProjectsRouter(storage),
+        sprints: createSprintsRouter(storage),
+        todos: createTodosRouter(storage),
+        ai: createAiRouter(storage),
+        ...(teams && { teams }),
+      });
+      verification?.start();
+      registration?.start();
+      invitationOutbox?.start();
+      return app;
+    },
   };
 }
