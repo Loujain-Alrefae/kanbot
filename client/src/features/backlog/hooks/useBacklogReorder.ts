@@ -51,7 +51,7 @@ export function useBacklogReorder({ projectId, todos }: Options) {
         const id = String(active.id)
         const to = shown.findIndex((todo) => todo.id === over.id)
         const todo = shown.find((item) => item.id === id)
-        if (to === -1 || !todo) return
+        if (to === -1 || !todo || !reorder.canSchedule(id)) return
 
         const from = originIndex(id)
 
@@ -65,6 +65,7 @@ export function useBacklogReorder({ projectId, todos }: Options) {
 
     // The keyboard alternative to dragging (BL-5). It always works on the full backlog: top = 0, bottom = the end.
     function moveToEdge(todo: Todo, edge: "top" | "bottom") {
+        if (!reorder.canSchedule(todo.id)) return
         const from = originIndex(todo.id)
         reorder.mutate(
         { id: todo.id, body: { position: edge === "top" ? 0 : END_OF_LIST } },

@@ -175,7 +175,7 @@ try {
     await guest.navigate("/projects")
     await guest.clickAria("Account menu")
 
-    await guest.click("Log out")
+    await guest.confirmLogout()
     await guest.text("Welcome back")
     await login(guest, actors.member.email, projectPassword)
     await guest.navigate("/invitations/received")
@@ -191,7 +191,7 @@ try {
     await sibling.waitForHeldRequest()
     await guest.clickAria("Account menu")
 
-    await guest.click("Log out")
+    await guest.confirmLogout()
     await sibling.text("Welcome back")
     await sibling.expectHeldResponseCanceled()
     await sibling.stopIntercepting()

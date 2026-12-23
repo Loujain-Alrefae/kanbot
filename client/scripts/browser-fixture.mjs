@@ -117,7 +117,7 @@ export async function openPage(browser, sharedContext) {
     const xpath = (label) => "[...document.querySelectorAll('button,a,[role=menuitem]')].find((item) => item.textContent.trim() === " + quoted(label) + ")"
 
     return {
-        statuses: (path) => events.filter((event) => event.path === path).map(({ requestId }) => ({
+        statuses: (path, method) => events.filter((event) => event.path === path && (!method || event.method === method)).map(({ requestId }) => ({
             status: responses.findLast((response) => response.requestId === requestId)?.status,
             error: failures.findLast((failure) => failure.requestId === requestId)?.errorText,
         })),
@@ -145,6 +145,12 @@ export async function openPage(browser, sharedContext) {
             await wait("Boolean(" + button + ")", label)
             await evaluate("(() => { const el = " + button + "; el.click();" + (twice ? "el.click();" : "") + " })()")
         },
+        async confirmLogout() {
+            await this.click("Log out")
+            const button = '[...document.querySelectorAll("[role=dialog] button")].find(button => button.textContent.trim() === "Log out")'
+            await wait("Boolean(" + button + ")", "logout confirmation")
+            await evaluate("(" + button + ").click()")
+        },
         clickAria: async (label) => {
             const selector = quoted('[aria-label="' + label + '"]')
             await wait("!!document.querySelector(" + selector + ")", label)
@@ -157,6 +163,9 @@ export async function openPage(browser, sharedContext) {
         insertText: (text) => page.send("Input.insertText", { text }),
         press: (key) => page.send("Input.dispatchKeyEvent", { type: "keyDown", key, code: key === " " ? "Space" : key,
             windowsVirtualKeyCode: { Backspace: 8, " ": 32, ArrowDown: 40, Escape: 27, Delete: 46, ArrowLeft: 37, ArrowRight: 39 }[key] }),
+        pointer: (type, x, y, down) => page.send("Input.dispatchMouseEvent", {
+            type, x, y, button: type === "mouseMoved" ? "none" : "left", buttons: down ? 1 : 0,
+        }),
         width: (width, mobile = false) => page.send("Emulation.setDeviceMetricsOverride", { width, height: 844, deviceScaleFactor: 1, mobile }),
         key: async (key, windowsVirtualKeyCode) => {
             for (const type of ["keyDown", "keyUp"]) {

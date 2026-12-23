@@ -160,7 +160,7 @@ function MembersView({ projectId }: { projectId: string }) {
             onClose={() => setInviteOpen(false)} onInvite={(email, role) => submit({ kind: "invite", email, role })} />}
         {confirmation && policy.manage && <ConfirmDialog open onOpenChange={(open) => { if (!open) setConfirmation(null) }}
             title={confirmation.title} description={confirmation.description} confirmLabel={confirmation.label}
-            loading={changed.isPending} loadingLabel="Saving…" destructive={confirmation.change.kind !== "role"}
+            loading={changed.isPending} loadingLabel="Saving…" confirmVariant={confirmation.change.kind === "role" ? "default" : "destructive"}
             error={changed.isError ? teamError(changed.error, confirmation.change.kind) : undefined}
             onConfirm={() => submit(confirmation.change)} />}
     </>

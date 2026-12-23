@@ -37,7 +37,7 @@ async function checkTheme(page, theme, key) {
 
 async function logout(page) {
     await visibleButton(page, "Account menu")
-    await page.click("Log out")
+    await page.confirmLogout()
     await page.wait("location.pathname === '/login'", "logout")
 }
 

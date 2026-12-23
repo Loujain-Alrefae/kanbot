@@ -1,9 +1,10 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query"
-import type { QueryKey } from "@tanstack/react-query"
+﻿import { useMutation, useQueryClient } from "@tanstack/react-query"
+import type { QueryClient, QueryKey } from "@tanstack/react-query"
 import { useAuthStore } from "@/store/auth.store"
 import { toast } from "sonner"
 import { useRequireProjectPermission } from "@/features/projects/useProjectPermissions"
 import { todosApi } from "@/api/todos"
+import { MoveCancelled, MoveProjection, TodoMoveQueue } from "@/lib/todoMoveQueue"
 import type { MoveTodoRequest } from "@/types/api"
 import { useInvalidateWork } from "./useInvalidateWork"
 
@@ -12,60 +13,106 @@ export interface MoveVariables {
     body: MoveTodoRequest
 }
 
-/* Every move mutation shares this key and scope, so they are counted together and run one after another. */
 export const MOVE_MUTATION_KEY = ["move-todo"] as const
-export const MOVE_SCOPE = { id: "todo-moves" } as const
 
-interface OptimisticMoveOptions<TCache> {
-    /** The cache entry that shows the lists (a board, the backlog…). */
+interface OptimisticMove<TCache> {
     queryKey: QueryKey
-    /** Pure: takes the cached data and the move, returns the data as it will look after the move. */
     apply: (cache: TCache, move: MoveVariables) => TCache
-    /** Toast title when the move fails. The server's own message is shown underneath. */
+}
+
+interface OptimisticMoveOptions<TCache> extends OptimisticMove<TCache> {
     failureMessage: string
 }
 
-/*
- * The optimistic-update recipe for POST /todos/:id/move, written once.
- * The screen changes immediately; the request follows; if it fails the screen goes back.
- */
-export function useOptimisticMove<TCache>({ queryKey, apply, failureMessage }: OptimisticMoveOptions<TCache>) {
+const queues = new WeakMap<QueryClient, { version: number; queue: TodoMoveQueue }>()
+const projections = new WeakMap<object, { view: MoveProjection<unknown>; published: unknown }>()
+
+function projectMove<TCache>(client: QueryClient, options: OptimisticMove<TCache>,
+    move: MoveVariables, version: number) {
+    const { queryKey, apply } = options
+    // Cancel first so the previous fetch cannot overwrite the new projection.
+    void client.cancelQueries({ queryKey, exact: true })
+    const query = client.getQueryCache().find({ queryKey, exact: true })
+    const current = client.getQueryData<TCache>(queryKey)
+    if (!query || current === undefined) return () => {}
+
+    let state = projections.get(query)
+    if (!state || state.published !== current) {
+        state = { view: new MoveProjection<unknown>(current), published: current }
+        projections.set(query, state)
+    }
+    const projection = state
+    const finish = projection.view.add(move.id, (data) => apply(data as TCache, move))
+    projection.published = client.setQueryData(queryKey, projection.view.current)
+
+    return (failed: boolean) => {
+        finish(failed)
+        if (useAuthStore.getState().sessionVersion !== version ||
+            query !== client.getQueryCache().find({ queryKey, exact: true }) ||
+            projections.get(query) !== projection) return
+        if (failed && client.getQueryData(queryKey) === projection.published) {
+            projection.published = client.setQueryData(queryKey, projection.view.current)
+        }
+        if (projection.view.idle) projections.delete(query)
+    }
+}
+
+export function useQueuedTodoMove() {
+    const client = useQueryClient()
     const requirePermission = useRequireProjectPermission()
-    const queryClient = useQueryClient()
     const invalidate = useInvalidateWork()
     const version = useAuthStore((state) => state.sessionVersion)
 
-    return useMutation({
+    function queueForSession() {
+        if (useAuthStore.getState().sessionVersion !== version) throw new MoveCancelled()
+        const current = queues.get(client)
+        if (current?.version === version) return current.queue
+        const queue = new TodoMoveQueue()
+        queues.set(client, { version, queue })
+        return queue
+    }
+
+    return {
+        isSynchronizing: (id: string) => queues.get(client)?.version === version &&
+            Boolean(queues.get(client)?.queue.isSynchronizing(id)),
+        run<TCache>(move: MoveVariables, optimistic?: OptimisticMove<TCache>, projectId?: string) {
+            const queue = queueForSession()
+            requirePermission("editTodo", projectId)
+            return queue.run(move.id, () => {
+                if (useAuthStore.getState().sessionVersion !== version) throw new MoveCancelled()
+                requirePermission("editTodo", projectId)
+                return todosApi.move(move.id, move.body)
+            }, async () => {
+                if (useAuthStore.getState().sessionVersion === version) await invalidate()
+            }, optimistic && (() => projectMove(client, optimistic, move, version)))
+        },
+    }
+}
+
+export function useOptimisticMove<TCache>(options: OptimisticMoveOptions<TCache>) {
+    const queue = useQueuedTodoMove()
+    const version = useAuthStore((state) => state.sessionVersion)
+    const mutation = useMutation({
         mutationKey: MOVE_MUTATION_KEY,
-        scope: MOVE_SCOPE, // moves with the same scope run one at a time, in the order they were made
-        mutationFn: ({ id, body }: MoveVariables) => { requirePermission("editTodo"); return todosApi.move(id, body) },
-
-        // Runs BEFORE the request, immediately.
-        onMutate: async (move) => {
-        requirePermission("editTodo")
-        // A refetch already in flight would land later and overwrite the change we are about to make.
-        await queryClient.cancelQueries({ queryKey })
-        requirePermission("editTodo")
-        const previous = queryClient.getQueryData<TCache>(queryKey) // our way back if the request fails
-        if (previous !== undefined) queryClient.setQueryData<TCache>(queryKey, apply(previous, move))
-        const query = queryClient.getQueryCache().find({ queryKey, exact: true })
-        return { previous, query }
-        },
-
-        onError: (error, _move, context) => {
-        if (useAuthStore.getState().sessionVersion !== version) return
-        if (context?.previous !== undefined && context.query === queryClient.getQueryCache().find({ queryKey, exact: true })) {
-            queryClient.setQueryData<TCache>(queryKey, context.previous)
-        }
-        toast.error(failureMessage, { description: error.message })
-        },
-
-        // Runs after success AND after failure. The refetch makes the screen match the server for sure.
-        onSettled: async () => {
-        // While this mutation runs it is counted too, so "1" means "no other move is waiting behind me".
-        // Refetching earlier would replace the optimistic state of the moves still queued.
-        if (useAuthStore.getState().sessionVersion !== version) return
-        if (queryClient.isMutating({ mutationKey: MOVE_MUTATION_KEY }) === 1) await invalidate()
+        mutationFn: (move: MoveVariables) => queue.run(move, options),
+        onError: (error) => {
+            if (error instanceof MoveCancelled || useAuthStore.getState().sessionVersion !== version) return
+            toast.error(options.failureMessage, { description: error.message })
         },
     })
+
+    return {
+        ...mutation,
+        mutate(move: MoveVariables, callbacks?: { onSuccess: () => void }) {
+            // Per-call mutation observer callbacks are dropped when a newer call replaces them.
+            void mutation.mutateAsync(move).then(() => {
+                if (useAuthStore.getState().sessionVersion === version) callbacks?.onSuccess()
+            }, () => {})
+        },
+        canSchedule(id: string) {
+            if (!queue.isSynchronizing(id)) return true
+            toast.info("Wait for the task to refresh before moving it again.")
+            return false
+        },
+    }
 }

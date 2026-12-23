@@ -119,7 +119,7 @@ export function Sidebar({ collapsed = false, showToggle = false, onNavigate }: S
         <NavItem to="/projects" icon={FolderKanban} label="Projects" collapsed={collapsed} onNavigate={onNavigate} />
       </nav>
 
-      <div className="mt-3 border-t border-sidebar-border pt-3">
+      <div className="mt-3 shrink-0 border-t border-sidebar-border pt-3">
         <AccountMenu collapsed={collapsed} onNavigate={onNavigate} />
       </div>
     </div>

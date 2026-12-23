@@ -1,3 +1,5 @@
+import { useState } from "react"
+import { ConfirmDialog } from "@/components/ConfirmDialog"
 import { ChevronsUpDown, CircleUserRound, LogOut } from "lucide-react"
 import { Link } from "react-router"
 import { UserAvatar } from "@/components/UserAvatar"
@@ -9,9 +11,11 @@ import { useAuthStore } from "@/store/auth.store"
 export function AccountMenu({ collapsed, onNavigate }: { collapsed: boolean; onNavigate?: () => void }) {
     const user = useAuthStore((state) => state.user)
     const logout = useLogout()
+    const [confirmLogout, setConfirmLogout] = useState(false)
     if (!user) return null
 
-    return <DropdownMenu>
+    return <>
+    <DropdownMenu>
         <DropdownMenuTrigger
             aria-label="Account menu"
             className={cn("flex items-center rounded-lg border border-transparent text-start outline-none hover:bg-sidebar-accent/70 focus-visible:ring-2 focus-visible:ring-ring",
@@ -32,9 +36,23 @@ export function AccountMenu({ collapsed, onNavigate }: { collapsed: boolean; onN
             <DropdownMenuItem render={<Link to="/profile" onClick={onNavigate} />} nativeButton={false}>
                 <CircleUserRound aria-hidden="true" /> My Profile
             </DropdownMenuItem>
-            <DropdownMenuItem onClick={() => { onNavigate?.(); logout() }}>
+            <DropdownMenuItem onClick={() => setConfirmLogout(true)}>
                 <LogOut aria-hidden="true" /> Log out
             </DropdownMenuItem>
         </DropdownMenuContent>
     </DropdownMenu>
+    <ConfirmDialog
+        open={confirmLogout}
+        onOpenChange={setConfirmLogout}
+        title="Log out of Kanbot?"
+        description="You will need to log in again to see your projects."
+        confirmLabel="Log out"
+        confirmVariant="default"
+        onConfirm={() => {
+            setConfirmLogout(false)
+            onNavigate?.()
+            logout()
+        }}
+    />
+    </>
 }

@@ -1,5 +1,6 @@
+import { setTimeout as delay } from "node:timers/promises"
 import assert from "node:assert/strict"
-import { apiOrigin, startAuthFixture, legacy } from "./auth-fixture.mjs"
+import { apiOrigin, startAuthFixture } from "./auth-fixture.mjs"
 import { connection, devtools, login, openPage, until } from "./browser-fixture.mjs"
 import { actors, extra, projectPassword, projects } from "./project-fixture.mjs"
 
@@ -76,14 +77,112 @@ try {
     await owner.clickAria("Actions for Collaborator")
     await owner.click("Change Role")
     await owner.text("from member to admin")
+    await owner.wait('[...document.querySelectorAll("[role=dialog] button")].some(button => button.textContent.trim() === "Change role" && button.classList.contains("bg-primary"))', "default role confirmation")
     await owner.click("Change role")
     await owner.text("Member role updated.")
     await owner.clickAria("Actions for Collaborator")
     await owner.click("Remove Member")
     await owner.text("will lose access")
+    await owner.wait('[...document.querySelectorAll("[role=dialog] button")].some(button => button.textContent.trim() === "Remove Member" && button.classList.contains("bg-destructive/10"))', "destructive removal confirmation")
     await owner.evaluate("[...document.querySelectorAll('[role=dialog] button')].find(button => button.textContent.trim() === 'Remove Member').click()")
     await owner.text("3 team members")
     await absent(owner, "Collaborator")
+
+
+    const { sprints: [activeSprint] } = await request("GET", teamPath + "/sprints", 200, ownerToken)
+    const { todo: moveTask } = await request("POST", teamPath + "/todos", 201, ownerToken, {
+        title: "Verify board movement", sprintId: activeSprint.id, status: "todo",
+    })
+    await owner.width(1440)
+    await owner.navigate(teamPath + "/board")
+    await owner.text(moveTask.title)
+    if (await owner.evaluate("document.documentElement.classList.contains('dark')")) await owner.clickAria("Switch to light mode")
+    const movePath = "/api/todos/" + moveTask.id + "/move"
+    const inColumn = (status) => owner.wait(
+        "document.querySelector('#column-" + status + "-heading')?.closest('section').textContent.includes(" + JSON.stringify(moveTask.title) + ")",
+        "task in " + status,
+    )
+    async function menuMove(label) {
+        await owner.clickAria("Actions for " + moveTask.key)
+        await owner.click("Move to " + label)
+    }
+
+    const point = (expression) => owner.evaluate("(() => { const r = (" + expression + ").getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2] })()")
+    async function dragTo(status, { cancel = false, staysIn } = {}) {
+        await owner.wait('!document.querySelector("[role=menu]")', "card menu closed")
+        const [x, y] = await point("[...document.querySelectorAll('li button')].find(button => button.textContent.trim() === 'Verify board movement')")
+        const [tx, ty] = await point("document.querySelector('#column-" + status + "-heading').closest('section')")
+        await owner.pointer("mouseMoved", x, y, false)
+        await owner.pointer("mousePressed", x, y, true)
+        await owner.pointer("mouseMoved", x + 10, y, true)
+        await owner.wait('Boolean(document.querySelector(".cursor-grabbing"))', "drag overlay active")
+        await owner.pointer("mouseMoved", tx, ty, true)
+        await delay(100)
+        if (staysIn) await inColumn(staysIn)
+        if (status === "in_progress") await inColumn(status)
+        if (cancel) await owner.key("Escape", 27)
+        await owner.pointer("mouseReleased", tx, ty, false)
+        await owner.wait('!document.querySelector(".cursor-grabbing")', "drag overlay closes")
+        await delay(100)
+    }
+    await dragTo("in_progress", { cancel: true })
+    await inColumn("todo")
+    assert.equal(owner.count(movePath), 0)
+    await dragTo("done", { staysIn: "todo" })
+    await owner.text(moveTask.key + " can only move to In Progress.")
+    await inColumn("todo")
+    assert.equal(owner.count(movePath), 0)
+    await menuMove("Done")
+    await owner.text(moveTask.key + " can only move to In Progress.")
+    await inColumn("todo")
+    assert.equal(owner.count(movePath), 0)
+    await dragTo("in_progress")
+    await inColumn("in_progress")
+    await menuMove("To Do")
+    await inColumn("todo")
+    await menuMove("In Progress")
+    await inColumn("in_progress")
+    await menuMove("In Review")
+    await inColumn("in_review")
+    await menuMove("Done")
+    await inColumn("done")
+    await menuMove("To Do")
+    await owner.text(moveTask.key + " can only move to In Review.")
+    await inColumn("done")
+    assert.equal(owner.count(movePath), 5)
+    await menuMove("In Review")
+    await inColumn("in_review")
+    await menuMove("In Progress")
+    await inColumn("in_progress")
+
+    const helpOpen = 'Boolean(document.querySelector("[role=dialog]")?.textContent.includes("Keyboard shortcuts"))'
+    await owner.key("?", 191)
+    await owner.wait(helpOpen, "shortcut help opens")
+    await owner.key("?", 191)
+    await owner.wait("!(" + helpOpen + ")", "shortcut help closes")
+    await owner.click(moveTask.title)
+    await owner.wait('Boolean(document.querySelector("[role=dialog]"))', "task dialog opens")
+    assert.equal(await owner.evaluate("window.dispatchEvent(new KeyboardEvent('keydown', { key: '?', cancelable: true }))"), true)
+    assert.equal(await owner.evaluate(helpOpen), false)
+    await owner.key("Escape", 27)
+    await owner.navigate(teamPath + "/backlog")
+    await owner.wait('Boolean(document.querySelector("[data-hotkey=search]"))', "backlog search")
+    await owner.key("/", 191)
+    assert.equal(await owner.evaluate('document.activeElement.matches("[data-hotkey=search]")'), true)
+    assert.equal(await owner.evaluate("document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: '?', bubbles: true, cancelable: true }))"), true)
+    assert.equal(await owner.evaluate(helpOpen), false)
+    await owner.navigate(teamPath + "/board")
+    await inColumn("in_progress")
+    await owner.clickAria("Switch to dark mode")
+    await owner.wait("document.documentElement.classList.contains('dark')", "desktop dark theme")
+    await owner.width(320)
+    assert.equal(await owner.evaluate("document.documentElement.scrollWidth <= innerWidth"), true)
+    await owner.clickAria("Switch to light mode")
+    await owner.wait("!document.documentElement.classList.contains('dark')", "mobile light theme")
+    assert.equal(await owner.evaluate("document.documentElement.scrollWidth <= innerWidth"), true)
+    await owner.clickAria("Keyboard shortcuts")
+    await owner.wait(helpOpen, "shortcut help on mobile")
+    console.log("Kanban, shortcuts, themes, and member confirmations passed.")
 
     const admin = await signIn(actors.admin)
     await admin.navigate(teamPath + "/members")
@@ -150,25 +249,14 @@ try {
     await member.screenshot(process.env.M43_MOBILE_SCREENSHOT)
     await member.width(1440)
     await member.clickAria("Account menu")
-    await member.click("Log out")
+    await member.confirmLogout()
     await member.text("Welcome back")
-    await login(member, legacy.email, legacy.password)
-    await member.navigate("/projects/synthetic-m41-project/members")
-    await member.text("Verify your email to manage members and invitations.")
-    await absent(member, "Invite Member")
-    await member.evaluate("[...document.querySelectorAll('a')].find(a => a.href.includes('redirect=') && a.textContent.trim() === 'Verify Email').click()")
-    await member.click("Send verification code")
-    const code = await until(() => fixture.inbox.messages.findLast((mail) => mail.recipient.email === legacy.email)
-        ?.text.match(/Verification code: ([0-9]{6})/)?.[1], "legacy email code")
-    await member.fill("email-code", code)
-    await member.click("Verify email")
-    await member.text("Email verified")
-    await member.click("Continue")
-    await member.text("Invite Member")
-    assert.equal(await member.evaluate("location.pathname"), "/projects/synthetic-m41-project/members")
     console.log("Team and AI browser integration passed with the real local server, Mock Email and Mock AI.")
 } finally {
     await Promise.allSettled(pages.map((page) => page.close()))
     browser?.close()
     await fixture.stop()
 }
+
+// The verification limiter is per IP. Run legacy OTP after shutting down the team fixture.
+await import("./legacy-otp-browser.mjs")

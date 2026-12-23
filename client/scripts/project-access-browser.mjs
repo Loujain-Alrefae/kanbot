@@ -167,7 +167,7 @@ try {
     await admin.text(projects.personal.name)
     await absent(admin, "Updated team roadmap")
     await admin.clickAria("Account menu")
-    await admin.click("Log out")
+    await admin.confirmLogout()
     await admin.text("Welcome back")
     await login(admin, legacy.email, legacy.password)
     await admin.text("Fixture project")

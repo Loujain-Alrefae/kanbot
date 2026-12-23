@@ -140,12 +140,12 @@ try {
     assert.ok(await page.session())
     await page.width(1440)
     await page.clickAria("Account menu")
-    await page.click("Log out")
+    await page.confirmLogout()
     await page.text("Welcome back")
     await login(page, address, password)
     await page.text("New project")
     await page.clickAria("Account menu")
-    await page.click("Log out")
+    await page.confirmLogout()
     await page.text("Welcome back")
 
     await start(page, "refresh@example.test")
@@ -159,7 +159,7 @@ try {
     await enterCode(page, await codeFrom(fixture, "refresh@example.test"), "Verify & create account")
     await page.text("New project")
     await page.clickAria("Account menu")
-    await page.click("Log out")
+    await page.confirmLogout()
     await page.text("Welcome back")
 
     await start(page, "interrupted@example.test")
@@ -181,7 +181,7 @@ try {
     await page.click("Log in")
     await login(page, ambiguous, password)
     await page.clickAria("Account menu")
-    await page.click("Log out")
+    await page.confirmLogout()
     await page.text("Welcome back")
 
     await page.navigate("/login?redirect=%2F%2Fexample.invalid")
@@ -206,7 +206,7 @@ try {
 
     await page.clickAria("Account menu")
 
-    await page.click("Log out")
+    await page.confirmLogout()
     await page.text("Welcome back")
     await page.navigate("/register")
     await openForm(page, "rate-limit@example.test")

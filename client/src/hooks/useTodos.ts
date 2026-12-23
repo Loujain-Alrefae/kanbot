@@ -5,7 +5,8 @@ import { todosApi } from "@/api/todos"
 import type {CreateTodoRequest, MoveTodoRequest, SprintBoardResponse, Todo, TodoPriority, TodoType, UpdateTodoRequest} from "@/types/api"
 import { useInvalidateWork } from "./useInvalidateWork"
 import { TODO_STATUSES} from "@/types/api"
-import { MOVE_MUTATION_KEY, MOVE_SCOPE } from "./useOptimisticMove"
+import { MoveCancelled } from "@/lib/todoMoveQueue"
+import { MOVE_MUTATION_KEY, useQueuedTodoMove } from "./useOptimisticMove"
 
 export interface BacklogFilters {
     assignee?: string
@@ -123,13 +124,10 @@ export function useDeleteTodo() {
 
 /* No success toast here: the caller knows what was moved where ("Moved to Sprint 4"). */
 export function useMoveTodo() {
-    const requirePermission = useRequireProjectPermission()
-    const invalidate = useInvalidateWork()
+    const queue = useQueuedTodoMove()
     return useMutation({
         mutationKey: MOVE_MUTATION_KEY,
-        scope: MOVE_SCOPE,
-        mutationFn: ({ id, body }: { id: string; body: MoveTodoRequest }) => { requirePermission("editTodo"); return todosApi.move(id, body) },
-        onSuccess: () => invalidate(),
-        onError: (err) => toast.error(err.message),
+        mutationFn: (move: { id: string; body: MoveTodoRequest }) => queue.run(move),
+        onError: (err) => { if (!(err instanceof MoveCancelled)) toast.error(err.message) },
     })
 }

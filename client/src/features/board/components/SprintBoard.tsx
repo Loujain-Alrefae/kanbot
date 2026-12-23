@@ -1,3 +1,4 @@
+import { toast } from "sonner"
 import { useProjectPermissions } from "@/features/projects/useProjectPermissions"
 import { useState } from "react"
 import { DndContext, DragOverlay } from "@dnd-kit/core"
@@ -5,7 +6,7 @@ import { Button } from "@/components/ui/button"
 import { AiButton } from "@/features/ai/components/AiButton"
 import { CompleteSprintDialog } from "@/features/sprints/components/CompleteSprintDialog"
 import { useAnnounceMove } from "@/hooks/useAnnounceMove"
-import { boardTotals, locateInColumns } from "@/lib/board"
+import { blockedMoveMessage, boardTotals, canMoveBetween, locateInColumns } from "@/lib/board"
 import { END_OF_LIST, STATUS_LABELS } from "@/lib/todo"
 import { useAiUiStore } from "@/store/ai-ui.store"
 import { TODO_STATUSES } from "@/types/api"
@@ -31,20 +32,25 @@ export function SprintBoard({ board, onOpenTodo, filtered }: SprintBoardProps) {
     const announceMove = useAnnounceMove()
 
     function commitMove(todo: Todo, status: TodoStatus, position: number) {
-        if (filtered || !can('editTodo')) return
+        if (filtered || !can('editTodo') || !moveTodo.canSchedule(todo.id)) return false
         const from = locateInColumns(board.columns, todo.id)
+        if (!from) return false
+        if (!canMoveBetween(from.status, status)) {
+            toast.info(blockedMoveMessage(todo, from.status))
+            return false
+        }
 
         moveTodo.mutate(
         { id: todo.id, body: { status, position } },
         {
             onSuccess: () => {
-            if (!from) return
             const message =
                 todo.status !== status ? `${todo.key} moved to ${STATUS_LABELS[status]}` : `${todo.key} reordered`
             announceMove(todo, { status: from.status, position: from.index }, message)
             },
         },
         )
+        return true
     }
 
     function handleMenuMove(todo: Todo, status: TodoStatus) {

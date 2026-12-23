@@ -1,4 +1,5 @@
 import type { ReactNode } from "react"
+import { ShortcutsHelpButton } from "@/components/ShortcutsHelpButton"
 import { useProjectPermissions } from "@/features/projects/useProjectPermissions"
 import { ProjectRoleBadge } from "@/features/projects/components/ProjectRoleBadge"
 import { ThemeToggle } from "@/components/ThemeToggle"
@@ -18,6 +19,7 @@ export function PageHeader({ title, meta, actions }: PageHeaderProps) {
         <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
             <h1 className="font-display text-xl font-extrabold tracking-tight">{title}</h1>
             <ProjectRoleBadge role={role} />
+            <ShortcutsHelpButton />
             {meta && <span className="text-sm text-muted-foreground">{meta}</span>}
         </div>
 
