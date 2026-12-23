@@ -152,7 +152,7 @@ test('PostgreSQL 008 fresh, populated upgrade, privileges and HTTP', async (t) =
   const control = createPostgresPool(config);
   t.after(() => control.end());
   const restricted = () => new Pool({ ...config, options: '-c role=' + role + ' -c search_path=pg_catalog' });
-  const migrations = await readMigrations();
+  const migrations = (await readMigrations()).slice(0, 8);
 
   await t.test('fresh schema applies exact 001–008 and is idempotent', () =>
     withPostgresTestSchema(control, config, async (target) => {

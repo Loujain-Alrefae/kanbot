@@ -1,12 +1,15 @@
+import type { EmailJsSettings } from './emailjs.js';
 import { z } from 'zod';
 import type { EmailAddress } from './provider.js';
 
 type Settings = Partial<Pick<NodeJS.ProcessEnv,
   'EMAIL_PROVIDER' | 'EMAIL_FROM_ADDRESS' | 'EMAIL_FROM_NAME' | 'APP_PUBLIC_URL' |
-  'EMAIL_OUTBOX_KEY' | 'EMAIL_OTP_KEY' | 'EMAIL_TIMEOUT_MS' | 'BREVO_API_KEY'>>;
+  'EMAIL_OUTBOX_KEY' | 'EMAIL_OTP_KEY' | 'EMAIL_TIMEOUT_MS' | 'BREVO_API_KEY' | 'EMAILJS_SERVICE_ID' | 'EMAILJS_PUBLIC_KEY' | 'EMAILJS_PRIVATE_KEY' |
+  'EMAILJS_OTP_TEMPLATE_ID' | 'EMAILJS_SHARED_TEMPLATE_ID'>>;
 
 export interface EmailConfig {
-  provider: 'mock' | 'brevo';
+  provider: 'mock' | 'brevo' | 'emailjs';
+  emailJs?: EmailJsSettings;
   sender: EmailAddress;
   publicUrl: URL;
   encryptionKey: Buffer;
@@ -18,9 +21,10 @@ export interface EmailConfig {
 export function readEmailConfig(settings: Settings, mode: 'development' | 'test' | 'production'): EmailConfig | undefined {
   const provider = settings.EMAIL_PROVIDER ?? 'off';
   if (provider === 'off') return undefined;
-  if (provider !== 'mock' && provider !== 'brevo') throw new Error('EMAIL_PROVIDER must be off, mock or brevo.');
+  if (provider !== 'mock' && provider !== 'brevo' && provider !== 'emailjs') throw new Error('EMAIL_PROVIDER must be off, mock, brevo or emailjs.');
   if (provider === 'mock' && mode === 'production') throw new Error('EMAIL_PROVIDER=mock is unavailable in production.');
   if (provider === 'brevo' && mode === 'test') throw new Error('Brevo networking is unavailable in test mode.');
+  if (provider === 'emailjs' && mode === 'test') throw new Error('EmailJS networking is unavailable in test mode.');
   const address = z.email().safeParse(settings.EMAIL_FROM_ADDRESS);
   const name = (settings.EMAIL_FROM_NAME ?? 'Kanbot').trim();
   if (!address.success || !name || name.length > 100 || /[\r\n]/.test(name)) {
@@ -50,5 +54,16 @@ export function readEmailConfig(settings: Settings, mode: 'development' | 'test'
   }
   const apiKey = settings.BREVO_API_KEY?.trim() ?? '';
   if (provider === 'brevo' && (!apiKey || /[\s\x00-\x1f\x7f]/.test(apiKey))) throw new Error('A valid BREVO_API_KEY is required.');
-  return { provider, sender: { email: address.data, name }, publicUrl: url, encryptionKey, otpKey, timeoutMs, apiKey };
+  function requireSetting(key: keyof Settings) {
+    const value = settings[key]?.trim();
+    if (!value || /[^\x21-\x7e]/.test(value)) throw new Error(`A valid ${key} is required.`);
+    return value;
+  }
+  const emailJs = provider === 'emailjs' ? {
+    serviceId: requireSetting('EMAILJS_SERVICE_ID'), publicKey: requireSetting('EMAILJS_PUBLIC_KEY'),
+    privateKey: requireSetting('EMAILJS_PRIVATE_KEY'), otpTemplateId: requireSetting('EMAILJS_OTP_TEMPLATE_ID'),
+    sharedTemplateId: requireSetting('EMAILJS_SHARED_TEMPLATE_ID'),
+  } : undefined;
+  if (emailJs && emailJs.otpTemplateId === emailJs.sharedTemplateId) throw new Error('EmailJS requires distinct OTP and shared templates.');
+  return { provider, emailJs, sender: { email: address.data, name }, publicUrl: url, encryptionKey, otpKey, timeoutMs, apiKey };
 }

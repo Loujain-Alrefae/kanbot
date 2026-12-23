@@ -5,6 +5,8 @@ import type { JsonData } from './records.js';
 import { registrationChallengeRow } from './registration-challenge.js';
 import { emailVerificationRow } from './email-verification.js';
 
+import { notificationDeliveryRow, notificationRow, preferenceSchema } from "./notifications.js";
+
 const text = z.string();
 const nullableText = text.nullable();
 const count = z.number().int().nonnegative();
@@ -14,6 +16,9 @@ const timestamps = { createdAt: text, updatedAt: text };
 // Keep unrecognized JSON fields on existing records. Missing top-level collections
 // default to empty, as in the legacy reader. Invalid records fail closed.
 const schema = z.looseObject({
+  notificationDeliveries: z.array(notificationDeliveryRow).optional(),
+  notifications: z.array(notificationRow).optional(),
+  notificationPreferences: z.record(z.string(), preferenceSchema).optional(),
   projectMembers: z.array(memberRow).optional(),
   projectInvitations: z.array(invitationRow).optional(),
   invitationDeliveries: z.array(invitationDeliveryRow).optional(),
@@ -42,7 +47,7 @@ const schema = z.looseObject({
     ...id, ...timestamps, projectId: text, sprintId: nullableText, key: text, title: text,
     description: text, type: z.enum(TODO_TYPES), status: z.enum(TODO_STATUSES),
     priority: z.enum(TODO_PRIORITIES), storyPoints: z.literal(STORY_POINTS).nullable(),
-    labels: z.array(text), dueDate: nullableText, order: count, completedAt: nullableText,
+    labels: z.array(text), dueDate: nullableText, assigneeId: nullableText.optional(), order: count, completedAt: nullableText,
   })).default([]),
 });
 
@@ -76,6 +81,12 @@ export function parseJsonData(content: string): JsonData {
         projects.some((project) => !keys.has(JSON.stringify([project.id, project.userId])))) {
       throw new Error('Invalid Kanbot JSON project memberships.');
     }
+  }
+  const memberKeys = new Set((projectMembers ?? []).map(({ projectId, userId }) => JSON.stringify([projectId, userId])));
+  if (parsed.data.todos.some(({ projectId, assigneeId }) => assigneeId != null &&
+      (!users.has(assigneeId) || !owners.has(projectId) ||
+       (owners.get(projectId) !== assigneeId && !memberKeys.has(JSON.stringify([projectId, assigneeId])))))) {
+    throw new Error('Invalid Kanbot JSON task assignments.');
   }
   const invitations = new Map(projectInvitations.map((row) => [row.id, row]));
   const pending = projectInvitations.filter((row) => row.status === 'pending');

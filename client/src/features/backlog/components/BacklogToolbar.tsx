@@ -16,11 +16,10 @@ interface BacklogToolbarProps {
     filters: FilterState
     onChange: (patch: Partial<FilterState>) => void
     onClear: () => void
-    onBulkCreate: () => void
     onCreateSprint: () => void
 }
 
-export function BacklogToolbar({ filters, onChange, onClear, onCreateSprint, onBulkCreate }: BacklogToolbarProps) {
+export function BacklogToolbar({ filters, onChange, onClear, onCreateSprint }: BacklogToolbarProps) {
     const { can } = useProjectPermissions()
     const openGenerate = useAiUiStore((s) => s.openGenerate)
     const openPlan = useAiUiStore((s) => s.openPlan)
@@ -69,7 +68,6 @@ export function BacklogToolbar({ filters, onChange, onClear, onCreateSprint, onB
         </div>
 
         <div className="ml-auto flex flex-wrap items-center gap-3">
-            {can("editTodo") && <Button variant="outline" type="button" onClick={onBulkCreate}>Add multiple todos</Button>}
             {can("aiGenerate") &&
             <AiButton className="px-2.5" onClick={openGenerate}>
             Generate todos with AI

@@ -4,6 +4,8 @@ import type { EmailVerificationRow } from './email-verification.js';
 
 import type { InvitationDelivery, InvitationResolution, InvitedRole, ProjectInvitation, ProjectMember } from './project-team.js';
 
+import type { Notification, NotificationPage, NotificationPreferences, ReminderCandidate, NotificationDelivery } from "./notifications.js";
+
 export type Snapshot<T> = T extends object ? { readonly [K in keyof T]: Snapshot<T[K]> } : T;
 
 export type WriteScope =
@@ -25,6 +27,13 @@ export interface TodoOrderOptions {
 }
 
 export interface ReadTx {
+  findNotification(id: string): Promise<Notification | undefined>;
+  findNotificationDelivery(id: string): Promise<NotificationDelivery | undefined>;
+  dueNotificationDelivery(now: number): Promise<NotificationDelivery | undefined>;
+  reminderCandidates(day: string, previousDay: string, startDay: string, limit: number): Promise<ReminderCandidate[]>;
+  listNotifications(userId: string, page: NotificationPage): Promise<Notification[]>;
+  unreadNotifications(userId: string, now: number): Promise<number>;
+  notificationPreferences(userId: string): Promise<NotificationPreferences>;
   findProject(id: string): Promise<Snapshot<ProjectRecord> | undefined>;
   findTodoProject(id: string): Promise<string | undefined>;
   findSprintProject(id: string): Promise<string | undefined>;
@@ -60,6 +69,11 @@ export interface ReadTx {
 }
 
 export interface WriteTx extends ReadTx {
+  insertNotification(row: Notification): Promise<boolean>;
+  saveNotificationDelivery(row: NotificationDelivery): Promise<void>;
+  closeTaskAssignmentDeliveries(todoId: string): Promise<void>;
+  markNotificationsRead(id: string | null, now: number): Promise<boolean>;
+  saveNotificationPreferences(changes: Partial<NotificationPreferences>): Promise<NotificationPreferences>;
   addProjectMember(row: ProjectMember): Promise<void>;
   setProjectMemberRole(projectId: string, userId: string, role: InvitedRole): Promise<void>;
   removeProjectMember(projectId: string, userId: string): Promise<void>;

@@ -1,5 +1,5 @@
 import type { ProjectRecord, SprintRecord, TodoRecord } from '../db/records.js';
-import type { Snapshot } from '../db/storage.js';
+import type { ReadTx, Snapshot } from '../db/storage.js';
 import {
   TODO_STATUSES,
   type Project,
@@ -49,6 +49,11 @@ export function toProjectWithStats(
 }
 
 export const toTodo = (t: Snapshot<TodoRecord>): Todo => ({ ...t, labels: [...t.labels] });
+
+export async function todoWithAssignee(tx: ReadTx, task: Snapshot<TodoRecord>): Promise<Todo> {
+  const user = task.assigneeId == null ? undefined : await tx.findUserById(task.assigneeId);
+  return { ...toTodo(task), assignee: user ? { id: user.id, name: user.name } : null };
+}
 
 export const toSprint = (s: Snapshot<SprintRecord>, todos: Snapshot<TodoRecord[]>): Sprint => ({
   id: s.id,

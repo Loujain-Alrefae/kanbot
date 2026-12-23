@@ -3,6 +3,7 @@ import { z } from 'zod';
 import type { Storage } from '../db/storage.js';
 import { currentUser } from '../middleware/auth.js';
 import { parse } from '../middleware/validate.js';
+import { todoWithAssignee } from '../services/board-views.js';
 import { trackHandler } from '../request-work.js';
 import {
   readAccessibleProject,
@@ -18,7 +19,9 @@ import { priority, status, todoType } from './schemas.js';
 
 const statusRank = Object.fromEntries(TODO_STATUSES.map((s, i) => [s, i])) as Record<TodoStatus, number>;
 
+const assigneeFilter = z.string().min(1).max(200).optional();
 const listQuery = z.object({
+  assignee: assigneeFilter,
   sprintId: z.string().optional(),
   status: status.optional(),
   priority: priority.optional(),
@@ -27,8 +30,10 @@ const listQuery = z.object({
 });
 
 /** Mount at /api, behind authentication. */
-export function createBoardReadRouter(storage: Storage) {
+export function createBoardReadRouter(storage: Storage, taskAssignment = false) {
   const router = Router();
+  const matches = (id: string | null | undefined, filter: string | undefined, actorId: string) =>
+    !taskAssignment || !filter || (filter === 'unassigned' ? id == null : id === (filter === 'me' ? actorId : filter));
 
   router.get('/projects', trackHandler(async (req, res) => {
     const actorId = currentUser(req).id;
@@ -79,7 +84,10 @@ export function createBoardReadRouter(storage: Storage) {
       const sprint = await readAccessibleSprint(tx, actorId, req.params.sprintId);
       const todos = await tx.listOrderedTodos(sprint.projectId, sprint.id);
       const columns = Object.fromEntries(TODO_STATUSES.map((s) => [s, [] as Todo[]])) as Record<TodoStatus, Todo[]>;
-      for (const todo of todos) columns[todo.status].push(toTodo(todo));
+      const filter = parse(assigneeFilter, req.query.assignee);
+      for (const todo of todos) {
+        if (matches(todo.assigneeId, filter, actorId)) columns[todo.status].push(taskAssignment ? await todoWithAssignee(tx, todo) : toTodo(todo));
+      }
       return { sprint: toSprint(sprint, todos), columns } satisfies SprintBoardResponse;
     });
     res.json(board);
@@ -92,7 +100,8 @@ export function createBoardReadRouter(storage: Storage) {
       const q = parse(listQuery, req.query);
       const search = q.search?.toLowerCase();
       const rows = await tx.listProjectTodos(project.id, q.sprintId === 'backlog' ? null : q.sprintId);
-      return rows
+      const filtered = rows
+        .filter((t) => matches(t.assigneeId, q.assignee, actorId))
         .filter((t) => !q.status || t.status === q.status)
         .filter((t) => !q.priority || t.priority === q.priority)
         .filter((t) => !q.type || t.type === q.type)
@@ -101,15 +110,18 @@ export function createBoardReadRouter(storage: Storage) {
         .sort((a, b) =>
           a.sprintId === b.sprintId
             ? (a.sprintId === null ? 0 : statusRank[a.status] - statusRank[b.status]) || byOrder(a, b)
-            : (a.sprintId ?? '').localeCompare(b.sprintId ?? ''))
-        .map(toTodo);
+            : (a.sprintId ?? '').localeCompare(b.sprintId ?? ''));
+      return taskAssignment ? Promise.all(filtered.map((todo) => todoWithAssignee(tx, todo))) : filtered.map(toTodo);
     });
     res.json({ todos } satisfies TodoListResponse);
   }));
 
   router.get('/todos/:todoId', trackHandler(async (req, res) => {
     const actorId = currentUser(req).id;
-    const todo = await storage.read(async (tx) => toTodo(await readAccessibleTodo(tx, actorId, req.params.todoId)));
+    const todo = await storage.read(async (tx) => {
+      const task = await readAccessibleTodo(tx, actorId, req.params.todoId);
+      return taskAssignment ? todoWithAssignee(tx, task) : toTodo(task);
+    });
     res.json({ todo });
   }));
 

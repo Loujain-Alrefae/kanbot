@@ -1,3 +1,4 @@
+import { AssigneeFilter } from '@/features/todos/components/Assignee'
 import { useState } from "react"
 import type { ReactNode } from "react"
 import { Link, useParams } from "react-router"
@@ -25,11 +26,12 @@ export function BoardPage() {
 
 function BoardView({ projectId }: { projectId: string }) {
   const [selectedTodoId, setSelectedTodoId] = useState<string | null>(null)
+  const [assignee, setAssignee] = useState('')
   const completing = useIsMutating({ mutationKey: COMPLETE_SPRINT_KEY }) > 0
   // The board needs the active sprint's id first, so this is one unavoidable hop (the sprint list is usually
   // already cached from the backlog page, which makes it instant).
   const active = useActiveSprint(projectId)
-  const board = useSprintBoard(projectId, active.data?.id)
+  const board = useSprintBoard(projectId, active.data?.id, assignee)
 
   function handleOpenTodo(todo: Todo) {
     setSelectedTodoId(todo.id)
@@ -61,13 +63,16 @@ function BoardView({ projectId }: { projectId: string }) {
     content = <ErrorState message={board.error.message} onRetry={() => board.refetch()} />
   } else {
     // Step 6 adds "Complete sprint" to the header, Day 5 adds "Summarize". No dead buttons before then.
-    content = <SprintBoard board={board.data} onOpenTodo={handleOpenTodo} />
+    content = <SprintBoard key={assignee} board={board.data} filtered={Boolean(assignee)} onOpenTodo={handleOpenTodo} />
   }
 
   return (
     <>
       <PageHeader title="Active Sprint" />
-      <div className="space-y-4 p-6">{content}</div>
+      <div className="space-y-4 p-4 sm:p-6">
+        <AssigneeFilter projectId={projectId} value={assignee} onChange={setAssignee} />
+        {content}
+      </div>
 
       {selectedTodoId && (
         <TodoDetailsDialog projectId={projectId} todoId={selectedTodoId} onClose={() => setSelectedTodoId(null)} />

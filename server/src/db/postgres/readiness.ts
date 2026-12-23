@@ -1,3 +1,4 @@
+import { notificationUpdateColumns, preferenceUpdateColumns, deliveryUpdateColumns as notificationDeliveryUpdates } from "./notification-grants.js";
 import { userProfileUpdateColumns } from './user-profile-grants.js';
 import type { Pool, PoolClient } from 'pg';
 import { deliveryUpdateColumns } from './invitation-delivery-grants.js';
@@ -71,8 +72,8 @@ export async function verifyProjectTeamsReadiness(pool: Pool, schema: string, da
   return verifyReadiness(pool, schema, database, undefined, undefined, 5);
 }
 
-export async function verifyEmailOtpReadiness(pool: Pool, schema: string, database: string, userProfile = false) {
-  return verifyReadiness(pool, schema, database, undefined, undefined, userProfile ? 8 : 7);
+export async function verifyEmailOtpReadiness(pool: Pool, schema: string, database: string, userProfile = false, taskAssignment = false) {
+  return verifyReadiness(pool, schema, database, undefined, undefined, taskAssignment ? 9 : userProfile ? 8 : 7);
 }
 
 export async function verifyRegistrationReadiness(pool: Pool, schema: string, database: string) {
@@ -111,7 +112,7 @@ export async function verifyLocalFinalReadiness(pool: Pool) {
 
 async function verifyReadiness(pool: Pool, schema: string, database: string,
   checkReader?: (client: PoolClient) => Promise<void>,
-  checkApplication?: (client: PoolClient) => Promise<void>, version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 = 1) {
+  checkApplication?: (client: PoolClient) => Promise<void>, version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 = 1) {
   if (!/^[a-z_][a-z0-9_]{0,62}$/.test(schema)) throw notReady('POSTGRES_SCHEMA_INVALID', 'Invalid PostgreSQL schema.');
   const expected = migrationManifest(await (version >= 3 ? (await readMigrations()).slice(0, version) :
     version === 2 ? readProjectMembersMigrations() : readInitialMigration()));
@@ -121,7 +122,8 @@ async function verifyReadiness(pool: Pool, schema: string, database: string,
       (version >= 5 && expected[4]?.filename !== '005_project_invitation_delivery.sql') ||
       (version >= 6 && expected[5]?.filename !== '006_email_otp.sql') ||
       (version >= 7 && expected[6]?.filename !== '007_registration_context.sql') ||
-      (version === 8 && expected[7]?.filename !== '008_user_profile.sql')) {
+      (version >= 8 && expected[7]?.filename !== '008_user_profile.sql') ||
+      (version === 9 && expected[8]?.filename !== '009_task_assignment.sql')) {
     throw notReady('POSTGRES_MIGRATION_HISTORY', 'PostgreSQL application migration profile is incompatible.');
   }
   await withPostgresClient(pool, (client) => inPostgresTransaction(client, async () => {
@@ -153,13 +155,18 @@ async function verifyReadiness(pool: Pool, schema: string, database: string,
       WHERE n.nspname = $1 AND c.relkind = 'r' AND NOT c.relrowsecurity
         AND a.attnum > 0 AND NOT a.attisdropped AND t.typnamespace = 'pg_catalog'::regnamespace
         AND has_table_privilege(c.oid, 'SELECT')
-        AND ($2::boolean OR c.relname IN ('schema_migrations','project_members','project_invitations','email_verifications','registration_challenges','project_invitation_deliveries') OR (has_table_privilege(c.oid,'INSERT')
+        AND ($2::boolean OR c.relname IN ('schema_migrations','project_members','project_invitations','email_verifications','registration_challenges','project_invitation_deliveries','notifications','notification_preferences','notification_deliveries') OR (has_table_privilege(c.oid,'INSERT')
           AND ((c.relname = 'users') OR
                (has_table_privilege(c.oid,'UPDATE') AND has_table_privilege(c.oid,'DELETE')))))`,
       [schema, Boolean(checkReader)]);
     const actualColumns = new Set(rows.map(({ table_name, column_name, data_type, required, identity, generated }) =>
       `${table_name}.${column_name}:${data_type}${identity === 'd' ? '!' : generated === 's' ? '~' : required ? '' : '?'}`));
-    const expectedTables = { ...tables, ...(version === 8 && { users: tables.users + ' job_title:text? bio:text? session_version:int4' }), ...(version >= 2 && memberTables),
+    const expectedTables = { ...tables, ...(version === 9 && {
+      todos: tables.todos + " assignee_id:text?",
+      notifications: "id user_id project_id todo_id? sprint_id? invitation_id? type event_key created_at:int8 read_at:int8?",
+      notification_preferences: "user_id task_assigned:bool task_due_soon:bool task_overdue:bool sprint_ending_soon:bool",
+      notification_deliveries: "notification_id delivery_status next_attempt_at:int8 lease_until:int8? expires_at:int8 attempts:int4",
+    }), ...(version >= 8 && { users: tables.users + ' job_title:text? bio:text? session_version:int4' }), ...(version >= 2 && memberTables),
       ...(version >= 3 && { email_verifications: verificationColumns + (version >= 6 ? ' otp_failures:int4? otp_sends:int4? otp_requested_at:int8?' : '') }),
       ...(version >= 4 && { registration_challenges: registrationColumns + (version >= 6 ? ' otp_failures:int4?' : '') + (version >= 7 ? ' recovery_failed:bool?' : '') }),
       ...(version >= 5 && { project_invitation_deliveries: deliveryColumns }) };
@@ -213,8 +220,9 @@ async function verifyReadiness(pool: Pool, schema: string, database: string,
            AND pg_get_expr(i.indpred, i.indrelid) = '(status = ''pending''::text)'))`, [schema, Boolean(checkApplication)]);
     const objectNames = new Set(objects.map(({ name }) => name));
     const otpObjects = ['registration_challenges_otp_failures_check', 'email_verifications_otp_failures_check', 'email_verifications_otp_state_check'];
-    const expectedObjects = [...requiredObjects, ...(version >= 7 ? ['registration_challenges_recovery_budget_check'] : []),
-      ...(version === 8 ? ['users_job_title_check', 'users_bio_check', 'users_session_version_check'] : []), ...(version >= 6 ? otpObjects : []), ...(version >= 2 ? memberObjects : []),
+    const expectedObjects = [...requiredObjects,
+      ...(version === 9 ? ["todos_assignee_membership", "todos_by_assignee", "todos_assignment_deadlines", "sprints_active_end_dates", "notifications_feed", "notifications_unread", "notification_delivery_due", "notification_delivery_leases", "notifications_user_id_type_event_key_key", "notification_deliveries_notification_id_fkey"] : []), ...(version >= 7 ? ['registration_challenges_recovery_budget_check'] : []),
+      ...(version >= 8 ? ['users_job_title_check', 'users_bio_check', 'users_session_version_check'] : []), ...(version >= 6 ? otpObjects : []), ...(version >= 2 ? memberObjects : []),
       ...(version >= 3 ? verificationObjects : []), ...(version >= 4 ? registrationObjects : []), ...(version >= 5 ? deliveryObjects : [])];
     if (expectedColumns.some((column) => !actualColumns.has(column)) || expectedObjects.some((name) => !objectNames.has(name))) {
       throw notReady('POSTGRES_SCHEMA_INCOMPLETE', 'PostgreSQL schema is incomplete or inaccessible.');
@@ -223,7 +231,25 @@ async function verifyReadiness(pool: Pool, schema: string, database: string,
     if (version >= 3) await verifyColumnUpdatePrivileges(client, schema, 'email_verifications', version >= 6 ? verificationOtpColumns : verificationUpdateColumns);
     if (version >= 4) await verifyColumnUpdatePrivileges(client, schema, 'registration_challenges', version >= 7 ? registrationContextColumns : version >= 6 ? registrationOtpColumns : registrationUpdateColumns);
     if (version >= 5) await verifyColumnUpdatePrivileges(client, schema, 'project_invitation_deliveries', deliveryUpdateColumns);
-    if (version === 8) {
+    if (version === 9) {
+      await verifyColumnUpdatePrivileges(client, schema, 'notifications', notificationUpdateColumns);
+      await verifyColumnUpdatePrivileges(client, schema, 'notification_preferences', preferenceUpdateColumns);
+      await verifyColumnUpdatePrivileges(client, schema, 'notification_deliveries', notificationDeliveryUpdates);
+      const { rows } = await client.query<{ valid: boolean }>(`
+        SELECT EXISTS (SELECT FROM pg_constraint
+          WHERE conrelid = to_regclass(format('%I.todos', $1::text)) AND conname='todos_assignee_membership'
+            AND convalidated AND contype='f' AND confdeltype='n'
+            AND confrelid = to_regclass(format('%I.project_members', $1::text))
+            AND conkey = ARRAY[
+              (SELECT attnum FROM pg_attribute WHERE attrelid=conrelid AND attname='project_id'),
+              (SELECT attnum FROM pg_attribute WHERE attrelid=conrelid AND attname='assignee_id')]
+            AND confkey = ARRAY[
+              (SELECT attnum FROM pg_attribute WHERE attrelid=confrelid AND attname='project_id'),
+              (SELECT attnum FROM pg_attribute WHERE attrelid=confrelid AND attname='user_id')]
+            AND confdelsetcols = ARRAY[(SELECT attnum FROM pg_attribute WHERE attrelid=conrelid AND attname='assignee_id')]) AS valid`, [schema]);
+      if (!rows[0]?.valid) throw notReady('POSTGRES_SCHEMA_INCOMPLETE', 'Task assignment membership constraint is invalid.');
+    }
+    if (version >= 8) {
       const { rows } = await client.query<{ initial_version: string }>(`
         SELECT pg_get_expr(d.adbin, d.adrelid) AS initial_version
         FROM pg_attrdef d JOIN pg_attribute a ON a.attrelid=d.adrelid AND a.attnum=d.adnum

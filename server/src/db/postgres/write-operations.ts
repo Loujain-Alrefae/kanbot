@@ -16,8 +16,12 @@ const projectColumns = { name: 'name', key: 'key', description: 'description', n
 const sprintColumns = { name: 'name', goal: 'goal', startDate: 'start_date', endDate: 'end_date', status: 'status',
   startedAt: 'started_at', completedAt: 'completed_at', completedStats: 'completed_stats', summary: 'summary',
   updatedAt: 'updated_at' } satisfies Record<keyof SprintPatch, string>;
+import { notificationDeliveryRow, notificationRow, preferenceSchema } from "../notifications.js";
+
+import { notificationVisibility } from "./notification-visibility.js";
+
 const todoColumns = { sprintId: 'sprint_id', title: 'title', description: 'description', type: 'type', status: 'status',
-  priority: 'priority', storyPoints: 'story_points', labels: 'labels', dueDate: 'due_date', updatedAt: 'updated_at',
+  priority: 'priority', storyPoints: 'story_points', labels: 'labels', dueDate: 'due_date', assigneeId: 'assignee_id', updatedAt: 'updated_at',
   completedAt: 'completed_at' } satisfies Record<keyof TodoPatch, string>;
 
 function validateSprintHistory(changes: SprintPatch) {
@@ -26,7 +30,7 @@ function validateSprintHistory(changes: SprintPatch) {
 }
 
 export function createPostgresWriteTx(
-  client: PoolClient, schema: string, scope: WriteScope, perform: Perform, allowWrite: () => void, ownerMembership: boolean, userProfile = false,
+  client: PoolClient, schema: string, scope: WriteScope, perform: Perform, allowWrite: () => void, ownerMembership: boolean, userProfile = false, taskAssignment = false,
 ): Omit<WriteTx, keyof ReadTx> {
   const users = `"${schema}".users`;
   const projects = `"${schema}".projects`;
@@ -174,6 +178,55 @@ export function createPostgresWriteTx(
         throw new StorageError('INVALID_RELATION', 'Email verification state could not be saved.');
       }
     }),
+    insertNotification: (input) => write(input, async (value) => {
+      const row = notificationRow.parse(value);
+      await requireProject(row.project_id);
+      const result = await mutate(`INSERT INTO "${schema}".notifications
+        (id,user_id,project_id,todo_id,sprint_id,invitation_id,type,event_key,created_at)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT (user_id,type,event_key) DO NOTHING`,
+      [row.id,row.user_id,row.project_id,row.todo_id,row.sprint_id,row.invitation_id,row.type,row.event_key,row.created_at]);
+      return result.rowCount === 1;
+    }),
+    saveNotificationDelivery: (input) => write(input, async (value) => {
+      const row = notificationDeliveryRow.parse(value);
+      const { rows } = await client.query<{ project_id: string }>(`SELECT project_id FROM "${schema}".notifications WHERE id=$1`,[row.notification_id]);
+      const event = rows[0];
+      if (!event) return;
+      await requireProject(event.project_id);
+      await mutate(`INSERT INTO "${schema}".notification_deliveries
+        (notification_id,delivery_status,next_attempt_at,lease_until,expires_at,attempts) VALUES ($1,$2,$3,$4,$5,$6)
+        ON CONFLICT (notification_id) DO UPDATE SET delivery_status=EXCLUDED.delivery_status,
+          next_attempt_at=EXCLUDED.next_attempt_at,lease_until=EXCLUDED.lease_until,attempts=EXCLUDED.attempts`,
+      [row.notification_id,row.delivery_status,row.next_attempt_at,row.lease_until,row.expires_at,row.attempts]);
+    }),
+    closeTaskAssignmentDeliveries: (todoId) => write(todoId, async (id) => {
+      const projectId = await assignedProject(todos, id);
+      if (!projectId) return;
+      await mutate(`UPDATE "${schema}".notification_deliveries d SET delivery_status='closed',lease_until=NULL
+        FROM "${schema}".notifications n WHERE n.id=d.notification_id AND n.todo_id=$1
+          AND n.type='task_assigned' AND d.delivery_status IN ('pending','sending')`,[id]);
+    }),
+    markNotificationsRead: (id, now) => write([id, now] as const, async ([key, at]) => {
+      const { userId, sessionVersion } = account();
+      const result = await mutate(`UPDATE "${schema}".notifications n SET read_at=COALESCE(read_at,GREATEST(created_at,$2))
+        WHERE user_id=$1 AND ($3::text IS NULL OR n.id=$3)
+        AND EXISTS (SELECT 1 FROM "${schema}".users u WHERE u.id=$1 AND u.session_version=$4)
+        AND ${notificationVisibility(schema)}`, [userId,at,key,sessionVersion]);
+      return key === null || (result.rowCount ?? 0) > 0;
+    }),
+    saveNotificationPreferences: (input) => write(input, async (changes) => {
+      const { userId, sessionVersion } = account();
+      const { rows } = await mutate(`INSERT INTO "${schema}".notification_preferences AS p
+        (user_id,task_assigned,task_due_soon,task_overdue,sprint_ending_soon)
+        SELECT id,COALESCE($2,false),COALESCE($3,false),COALESCE($4,false),COALESCE($5,false)
+        FROM "${schema}".users WHERE id=$1 AND session_version=$6
+        ON CONFLICT (user_id) DO UPDATE SET task_assigned=COALESCE($2,p.task_assigned),
+          task_due_soon=COALESCE($3,p.task_due_soon),task_overdue=COALESCE($4,p.task_overdue),sprint_ending_soon=COALESCE($5,p.sprint_ending_soon)
+        RETURNING task_assigned,task_due_soon,task_overdue,sprint_ending_soon`,
+      [userId,changes.task_assigned ?? null,changes.task_due_soon ?? null,changes.task_overdue ?? null,changes.sprint_ending_soon ?? null,sessionVersion]);
+      if (!rows[0]) throw new StorageError('WRITE_SCOPE', 'An active account scope is required.');
+      return preferenceSchema.parse(rows[0]);
+    }),
     updateUserProfile: (changes) => write(changes, async (value) => {
       const { userId, sessionVersion } = account();
       return (await mutate(`UPDATE ${users} SET name=COALESCE($3,name),
@@ -260,6 +313,9 @@ export function createPostgresWriteTx(
       const projectId = await assignedProject(todos, id);
       if (projectId === undefined) return false;
       if (changes.sprintId !== undefined) await requireAssignment(projectId, changes.sprintId);
+      if (changes.assigneeId !== undefined && !taskAssignment) {
+        throw new StorageError("WRITE_SCOPE", "Task assignment is unavailable for this storage profile.");
+      }
       return patch(todos, id, todoColumns, changes);
     }),
     deleteTodo: (id) => write(id, async (id) => {

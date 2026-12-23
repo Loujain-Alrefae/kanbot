@@ -124,9 +124,10 @@ try {
     await member.click("Save")
     await member.text("Edited team task")
 
-    await member.click("Add multiple todos")
-    await member.fill("bulk-titles", "Batch one\nBatch two")
-    await member.click("Add todos")
+    await absent(member, "Add multiple todos")
+    await member.evaluate("document.getElementById('quick-create-input').focus()")
+    await member.insertText("Batch two")
+    await member.evaluate("document.getElementById('quick-create-input').form.requestSubmit()")
     await member.text("Batch two")
     await member.evaluate("document.querySelector('[aria-label=\"Reorder " + first.key + "\"]').focus()")
     await member.press(" ")

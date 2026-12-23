@@ -33,8 +33,10 @@ async function invite(page, email, role) {
     await page.click("Invite Member")
     await page.fill("invite-email", email)
     if (role) {
-        await page.evaluate("(() => { const field = document.getElementById('invite-role'); field.value = " +
-            JSON.stringify(role) + "; field.dispatchEvent(new Event('change', {bubbles:true})) })()")
+        await page.clickAria("Role")
+        await page.wait("Boolean(document.querySelector('[data-slot=select-content][data-open] [role=option]'))", "role options")
+        await page.evaluate("[...document.querySelectorAll('[role=option]')].find(option => option.textContent.trim().toLowerCase() === " +
+            JSON.stringify(role) + ").click()")
     }
     await page.click("Send Invitation", true)
 }
@@ -90,7 +92,11 @@ try {
     await admin.text("admin-pending@example.test")
     await absent(admin, "owner-pending@example.test")
     await admin.click("Invite Member")
-    assert.equal(await admin.evaluate("document.getElementById('invite-role').options.length"), 1)
+    await admin.clickAria("Role")
+    await admin.wait("Boolean(document.querySelector('[data-slot=select-content][data-open] [role=option]'))", "member-only role options")
+    assert.equal(await admin.evaluate("document.querySelectorAll('[data-slot=select-content][data-open] [role=option]').length"), 1)
+    await admin.key("Escape", 27)
+    await admin.wait("!document.querySelector('[data-slot=select-content][data-open]')", "role popup closes")
     await admin.fill("invite-email", "browser-member@example.test")
     await admin.click("Send Invitation")
     await admin.text("browser-member@example.test")

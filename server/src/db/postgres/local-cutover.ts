@@ -6,7 +6,7 @@ import { assertDedicatedMigrationIdentity } from './real-rehearsal.js';
 
 const checksum = '55e8eccaa47bab95002ecf0f99cd43b0ecb31f959ef7c6a2a8d8eed6e1124942';
 
-export type LocalCutoverVersion = 1 | 7 | 8;
+export type LocalCutoverVersion = 1 | 7 | 8 | 9;
 
 export function isLocalCutoverTarget(connection: PostgresConfig, schema: string) {
   return connection.database === localFinal.database || Object.values(localFinal.roles).some((role) => role === connection.user) ||
@@ -26,6 +26,7 @@ export async function assertLocalCutoverReadiness(client: PoolClient, version: L
   const baseWrites = ['projects', 'sprints', 'todos'];
   const featureWrites = version >= 7 ? ['project_members', 'project_invitations', 'email_verifications',
     'registration_challenges', 'project_invitation_deliveries'] : [];
+  if (version === 9) featureWrites.push('notifications', 'notification_preferences', 'notification_deliveries');
   const { rows } = await client.query<{ target: boolean; profile: boolean; idle: boolean; privileges: boolean }>(`
     SELECT d.oid::text = $1 AND n.oid::text = $2 AND EXISTS (
       SELECT FROM kanbot.schema_migrations WHERE version = 1 AND filename = '001_initial.sql' AND checksum = $3
@@ -59,7 +60,7 @@ export async function assertLocalCutoverReadiness(client: PoolClient, version: L
     ) AND NOT EXISTS (SELECT FROM pg_foreign_server f WHERE has_server_privilege(f.oid, 'USAGE')) AS privileges
     FROM pg_database d CROSS JOIN pg_namespace n WHERE d.datname = current_database() AND n.nspname = $7`,
     [databaseOid, schemaOid, checksum, localFinal.roles.app, localFinal.roles.import, localFinal.roles.reader, localFinal.schema,
-      ['users', ...baseWrites, ...featureWrites], [...baseWrites, ...featureWrites, ...(version === 8 ? ['users'] : [])],
+      ['users', ...baseWrites, ...featureWrites], [...baseWrites, ...featureWrites, ...(version >= 8 ? ['users'] : [])],
       version >= 7 ? [...baseWrites, 'project_members'] : baseWrites, version,
       ['schema_migrations', 'users', ...baseWrites, ...featureWrites]]);
   if (!rows[0]?.target) throw Object.assign(new Error('Local database identity or migration history changed.'), { code: 'POSTGRES_LOCAL_IDENTITY' });

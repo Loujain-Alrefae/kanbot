@@ -5,6 +5,7 @@ import type { ProjectRecord, TodoRecord } from '../db/records.js';
 import type { Snapshot, Storage, WriteTx } from '../db/storage.js';
 import { now } from '../lib/dates.js';
 import { notFound } from '../lib/errors.js';
+import { assignTask } from '../services/task-assignment.js';
 import { currentUser } from '../middleware/auth.js';
 import { parse } from '../middleware/validate.js';
 import { trackHandler } from '../request-work.js';
@@ -51,8 +52,15 @@ async function resultTodo(tx: WriteTx, projectId: string, todoId: string) {
 }
 
 /** Mount at /api behind authentication. */
-export function createTodosRouter(storage: Storage) {
+export function createTodosRouter(storage: Storage, taskAssignment = false) {
   const router = Router();
+
+  if (taskAssignment) router.patch('/todos/:todoId/assignee', trackHandler(async (req, res) => {
+    const { todoId } = req.params;
+    if (typeof todoId !== 'string') throw notFound('Task');
+    const { assigneeId } = parse(z.strictObject({ assigneeId: z.string().min(1).max(200).nullable() }), req.body);
+    res.json(await assignTask(storage, currentUser(req).id, todoId, assigneeId));
+  }));
 
   router.post('/projects/:projectId/todos', trackHandler(async (req, res) => {
     const actorId = currentUser(req).id;

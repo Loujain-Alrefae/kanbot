@@ -14,7 +14,8 @@ export const sprintsApi = {
         api.get<SprintListResponse>(`/projects/${projectId}/sprints`, signal).then((r) => r.sprints),
 
     /* The board: the sprint plus its todos grouped in the four status columns, each sorted by `order`. */
-    board: (id: string, signal?: AbortSignal) => api.get<SprintBoardResponse>(`/sprints/${id}/todos`, signal),
+    board: (id: string, signal?: AbortSignal, assignee?: string) => api.get<SprintBoardResponse>(
+        `/sprints/${id}/todos` + (assignee ? '?assignee=' + encodeURIComponent(assignee) : ''), signal),
 
     create: (projectId: string, body: CreateSprintRequest) =>
         api.post<{ sprint: Sprint }>(`/projects/${projectId}/sprints`, body).then((r) => r.sprint),

@@ -1,3 +1,4 @@
+import { NotificationBell } from "@/features/notifications/NotificationBell"
 import { useState } from "react"
 import { Outlet, useMatch } from "react-router"
 import { Menu } from "lucide-react"
@@ -30,8 +31,8 @@ export function AppShell() {
 
         <div className="flex min-w-0 flex-1 flex-col">
             {/* Below 1024px: top bar with a menu button that opens the full sidebar in a sheet */}
-                <div className="flex items-center justify-between gap-2 border-b px-4 py-2 sm:px-6 lg:hidden">
-                <div className="flex items-center gap-2">
+                <div className="flex items-center justify-between gap-2 border-b px-4 py-2 sm:px-6 lg:justify-end">
+                <div className="flex items-center gap-2 lg:hidden">
                     <Button
                     variant="ghost"
                     size="icon"
@@ -44,7 +45,7 @@ export function AppShell() {
                     <img src={icon} alt="" width={30} height={30} />
                     <span className="font-display text-xl font-extrabold tracking-tight">Kanbot</span>
                 </div>
-                <ThemeToggle variant="outline" className="size-10" />
+                <div className="flex items-center gap-2"><NotificationBell /><ThemeToggle variant="outline" className="size-10 lg:hidden" /></div>
                 </div>
                 
             {!profileRoute && <EmailVerificationNotice />}

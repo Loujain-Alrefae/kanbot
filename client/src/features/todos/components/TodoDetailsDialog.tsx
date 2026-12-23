@@ -1,3 +1,4 @@
+import { AssigneeEditor } from './Assignee'
 import { useProjectPermissions } from "@/features/projects/useProjectPermissions"
 import { useMemo, useState } from "react"
 import { zodResolver } from "@hookform/resolvers/zod"
@@ -38,7 +39,7 @@ export function TodoDetailsDialog({ projectId, todoId, onClose }: TodoDetailsDia
   const todoQuery = useTodo(todoId, projectId)
 
   // Data first, error second: after a delete the refetch of this todo returns 404, but the data is still here.
-  if (todoQuery.data) {
+  if (todoQuery.data && !todoQuery.isError) {
     return <LoadedTodoDialog key={todoQuery.data.id} todo={todoQuery.data} projectId={projectId} onClose={onClose} />
   }
 
@@ -181,6 +182,7 @@ function LoadedTodoDialog({ todo, projectId, onClose }: LoadedTodoDialogProps) {
         </DialogHeader>
 
         <ScrollShadow className="px-6 py-5">
+          <AssigneeEditor todo={todo} />
           <TodoDetailsForm
             form={form}
             onSubmit={handleSave}

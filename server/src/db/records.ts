@@ -69,6 +69,7 @@ export interface TodoRecord {
     storyPoints: StoryPoints | null;
     labels: string[];
     dueDate: string | null;
+    assigneeId?: string | null;
     order: number;
     createdAt: string;
     updatedAt: string;
@@ -83,6 +84,9 @@ export interface Data {
 }
 
 export interface JsonData extends Data {
+    notificationDeliveries?: import("./notifications.js").NotificationDelivery[];
+    notifications?: import("./notifications.js").Notification[];
+    notificationPreferences?: Record<string, import("./notifications.js").NotificationPreferences>;
     projectMembers?: import('./project-team.js').ProjectMember[];
     projectInvitations?: import('./project-team.js').ProjectInvitation[];
     invitationDeliveries?: import('./project-team.js').InvitationDelivery[];

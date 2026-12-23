@@ -8,6 +8,7 @@ import { TODO_STATUSES} from "@/types/api"
 import { MOVE_MUTATION_KEY, MOVE_SCOPE } from "./useOptimisticMove"
 
 export interface BacklogFilters {
+    assignee?: string
     search?: string
     priority?: TodoPriority
     type?: TodoType

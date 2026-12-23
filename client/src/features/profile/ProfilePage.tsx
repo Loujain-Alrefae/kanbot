@@ -2,12 +2,14 @@ import { toast } from "sonner"
 import { useProjects } from "@/hooks/useProjects"
 import { projectMatches } from "@/features/projects/permissions"
 import { Dialog, DialogTrigger, DialogContent, DialogTitle, DialogDescription } from "@/components/ui/dialog"
-import { useState } from "react"
+import { useEffect, useState } from "react"
+import { NotificationPreferences } from "@/features/notifications/NotificationPreferences"
+import { notificationPreferencesTarget } from "@/features/notifications/preferences-navigation"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useForm } from "react-hook-form"
 import { zodResolver } from "@hookform/resolvers/zod"
 import { BadgeCheck, CalendarDays, Mail, LockKeyhole, Pencil } from "lucide-react"
-import { Link, useNavigate } from "react-router"
+import { Link, useLocation, useNavigate } from "react-router"
 import { ApiError } from "@/api/client"
 import { profileApi, profileKey } from "@/api/profile"
 import { ErrorState } from "@/components/ErrorState"
@@ -242,6 +244,15 @@ function ProjectOverview() {
 
 export function ProfilePage() {
     const version = useAuthStore((state) => state.sessionVersion)
+    const location = useLocation()
+    const [preferencesRequest, setPreferencesRequest] = useState(0)
+    useEffect(() => {
+        const requestFocus = () => setPreferencesRequest((request) => request + 1)
+        window.addEventListener(notificationPreferencesTarget, requestFocus)
+        return () => window.removeEventListener(notificationPreferencesTarget, requestFocus)
+    }, [])
+    const focusPreferences = preferencesRequest ||
+        (location.state?.focus === notificationPreferencesTarget ? location.key : undefined)
     const profile = useQuery({
         queryKey: profileKey(version),
         queryFn: ({ signal }) => profileApi.get(signal),
@@ -279,6 +290,7 @@ export function ProfilePage() {
                         <AccountInformation profile={profile.data} />
                         <ProjectOverview />
                         <Security />
+                        <NotificationPreferences key={version} version={version} focusRequest={focusPreferences} />
                     </div>
                 </div>
             </>}

@@ -4,12 +4,18 @@ export interface EmailAddress {
 }
 
 export interface EmailMessage {
+  template?: EmailTemplate;
   sender: EmailAddress;
   recipient: EmailAddress;
   subject: string;
   html: string;
   text: string;
 }
+
+export type EmailTemplate =
+  | { kind: 'otp'; otp: string }
+  | { kind: 'invitation'; inviterName: string; projectName: string; role: 'admin' | 'member'; url: string }
+  | { kind: 'notification'; type: 'task_assigned' | 'task_due_soon' | 'task_overdue' | 'sprint_ending_soon'; url: string };
 
 export interface EmailProvider {
   send(message: Readonly<EmailMessage>, signal: AbortSignal): Promise<void>;

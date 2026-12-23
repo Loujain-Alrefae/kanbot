@@ -1,9 +1,10 @@
 import type { RefObject } from "react"
-import { useForm } from "react-hook-form"
+import { Controller, useForm } from "react-hook-form"
 import { zodResolver } from "@hookform/resolvers/zod"
 import { z } from "zod"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import { OptionSelect } from "@/components/OptionSelect"
 import { Input } from "@/components/ui/input"
 import type { InvitationRole } from "@/types/api"
 
@@ -23,7 +24,7 @@ interface InviteMemberDialogProps {
 }
 
 export function InviteMemberDialog({ project, canInviteAdmin, pending, error, returnFocus, onClose, onInvite }: InviteMemberDialogProps) {
-    const { register, handleSubmit, formState: { errors } } = useForm({
+    const { control, register, handleSubmit, formState: { errors } } = useForm({
         resolver: zodResolver(schema),
         defaultValues: { email: "", role: "member" },
     })
@@ -47,12 +48,13 @@ export function InviteMemberDialog({ project, canInviteAdmin, pending, error, re
                     </div>
                     <div className="space-y-1.5">
                         <label htmlFor="invite-role" className="text-sm font-medium">Role</label>
-                        <select id="invite-role" disabled={pending}
-                            className="h-10 w-full rounded-md border bg-background px-3 text-sm focus-visible:outline-2 focus-visible:outline-ring"
-                            {...register("role")}>
-                            <option value="member">Member</option>
-                            {canInviteAdmin && <option value="admin">Admin</option>}
-                        </select>
+                        <Controller name="role" control={control} render={({ field }) =>
+                            <OptionSelect id="invite-role" aria-label="Role" value={field.value} onChange={field.onChange}
+                                disabled={pending} options={canInviteAdmin ? [
+                                    { value: "member", label: "Member" },
+                                    { value: "admin", label: "Admin" },
+                                ] : [{ value: "member", label: "Member" }]} />
+                        } />
                     </div>
                     {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
                     <DialogFooter>

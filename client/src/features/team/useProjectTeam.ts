@@ -11,8 +11,8 @@ const membersKey = (id: string) => ["members", id] as const
 const invitationPrefix = (id: string) => ["invitations", id] as const
 const invitationsKey = (id: string, viewer: string, role: ProjectRole | undefined) => [...invitationPrefix(id), viewer, role] as const
 
-export function useProjectMembers(projectId: string) {
-    return useQuery({ queryKey: membersKey(projectId), queryFn: ({ signal }) => teamApi.members(projectId, signal) })
+export function useProjectMembers(projectId: string, enabled = true) {
+    return useQuery({ queryKey: membersKey(projectId), enabled, queryFn: ({ signal }) => teamApi.members(projectId, signal) })
 }
 
 export function useProjectInvitations(projectId: string, viewer: string, role: ProjectRole | undefined, enabled: boolean) {

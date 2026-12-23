@@ -38,10 +38,10 @@ export function useActiveSprint(projectId: string | undefined) {
     }
 
 /* The board of one sprint. The id comes from useActiveSprint, so this waits for it (one unavoidable hop). */
-export function useSprintBoard(projectId: string, sprintId: string | undefined) {
+export function useSprintBoard(projectId: string, sprintId: string | undefined, assignee = '') {
     return useQuery({
-        queryKey: sprintKeys.board(projectId, sprintId ?? ""),
-        queryFn: ({ signal }) => sprintsApi.board(sprintId as string, signal),
+        queryKey: assignee ? [...sprintKeys.board(projectId, sprintId ?? ''), assignee] : sprintKeys.board(projectId, sprintId ?? ''),
+        queryFn: ({ signal }) => sprintsApi.board(sprintId as string, signal, assignee),
         enabled: Boolean(sprintId),
     })
 }

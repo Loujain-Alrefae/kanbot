@@ -6,9 +6,11 @@ import { assertStorageText } from './storage-text.js';
 import { normalizeEmail, parseRegistrationChallenge, registrationWorkDue, requireRegistrationScope } from './registration-challenge.js';
 import { emailWorkDue, parseEmailVerification, requireEmailWriteScope } from './email-verification.js';
 
+import { defaultPreferences, notificationDeliveryRow, notificationRow, preferenceSchema, type ReminderCandidate } from "./notifications.js";
+
 const projectFields = ['name', 'key', 'description', 'nextTodoNumber', 'nextSprintNumber', 'updatedAt'] as const;
 const sprintFields = ['name', 'goal', 'startDate', 'endDate', 'status', 'startedAt', 'completedAt', 'completedStats', 'summary', 'updatedAt'] as const;
-const todoFields = ['sprintId', 'title', 'description', 'type', 'status', 'priority', 'storyPoints', 'labels', 'dueDate', 'updatedAt', 'completedAt'] as const;
+const todoFields = ['sprintId', 'title', 'description', 'type', 'status', 'priority', 'storyPoints', 'labels', 'dueDate', 'assigneeId', 'updatedAt', 'completedAt'] as const;
 const sprintRank = { active: 0, planned: 1, completed: 2 };
 
 function applyPatch<T, K extends keyof T>(target: T, patch: Partial<Pick<T, K>>, keys: readonly K[]) {
@@ -35,6 +37,28 @@ type Perform = <T>(operation: () => T) => Promise<T>;
 function members(data: Data): ProjectMember[] {
   return data.projectMembers ?? data.projects.map(({ id, userId, createdAt }) => ({ projectId: id, userId, joinedAt: createdAt, role: 'owner' as const }));
 }
+
+function visibleNotifications(data: Data, userId: string, now: number) {
+  const account = data.users.find((user) => user.id === userId);
+  const verified = account && data.emailVerifications?.some((proof) => proof.user_id === userId && proof.email === account.email && proof.verified_at !== null);
+  const projects = new Set(members(data).filter((row) => row.userId === userId && (row.role === "owner" || verified)).map((row) => row.projectId));
+  const claimant = data.users.find((user) => user.id === userId);
+  const pending = new Set((data.projectInvitations ?? []).filter((row) => {
+    if (row.claimantId !== userId || row.status !== 'pending' || row.expiresAt <= now ||
+        !claimant || normalizeEmail(claimant.email) !== row.email) return false;
+    const inviter = data.users.find((user) => user.id === row.inviterId);
+    const role = members(data).find((member) => member.projectId === row.projectId && member.userId === row.inviterId)?.role;
+    return inviter && (role === 'owner' || role === 'admin' && row.role === 'member') &&
+      data.emailVerifications?.some((proof) => proof.user_id === inviter.id && proof.email === inviter.email && proof.verified_at !== null);
+  }).map((row) => row.id));
+  const todos = new Set(data.todos.map((todo) => todo.id));
+  const sprints = new Set(data.sprints.map((sprint) => sprint.id));
+  return (data.notifications ?? []).filter((row) => row.user_id === userId &&
+    (row.invitation_id !== null ? pending.has(row.invitation_id) : projects.has(row.project_id)) &&
+    (row.todo_id === null || todos.has(row.todo_id)) && (row.sprint_id === null || sprints.has(row.sprint_id)));
+}
+
+const reminderOffsets = new WeakMap<Data, { task: number; sprint: number }>();
 
 function readOperations(data: Data, perform: Perform): ReadTx {
   function read<T>(params: unknown, lookup: () => T) {
@@ -63,6 +87,54 @@ function readOperations(data: Data, perform: Perform): ReadTx {
     findDueRegistration: (now) => read(now, () => data.registrationChallenges?.find((row) => registrationWorkDue(row, now))),
     registrationEmailExists: (email) => read(email, () => data.users.some((user) => normalizeEmail(user.email) === email)),
     findEmailVerification: (id) => read(id, () => data.emailVerifications?.find((row) => row.user_id === id)),
+    findNotification: (id) => read(id, () => data.notifications?.find((row) => row.id === id)),
+    findNotificationDelivery: (id) => read(id, () => data.notificationDeliveries?.find((row) => row.notification_id === id)),
+    dueNotificationDelivery: (now) => read(now, () => data.notificationDeliveries?.find((row) =>
+      (row.delivery_status === 'pending' && row.next_attempt_at <= now ||
+       row.delivery_status === 'sending' && (row.lease_until ?? Infinity) <= now) &&
+      data.notifications?.some((event) => event.id === row.notification_id &&
+        data.projects.some((project) => project.id === event.project_id)))),
+    reminderCandidates: (day, previousDay, startDay, limit) => read([day, previousDay, startDay, limit], () => {
+      const queued = new Set((data.notifications ?? []).map((r) => JSON.stringify([r.user_id, r.type, r.event_key])));
+      const candidates: ReminderCandidate[] = [];
+      const accounts = new Map(data.users.map(({ id, email }) => [id, email]));
+      const verified = new Set((data.emailVerifications ?? []).filter((row) =>
+        row.verified_at !== null && accounts.get(row.user_id) === row.email).map((row) => row.user_id));
+      const eligibleMembers = new Set(members(data).filter((row) => row.role === 'owner' || verified.has(row.userId))
+        .map((row) => JSON.stringify([row.projectId, row.userId])));
+      const add = (candidate: ReminderCandidate) => {
+        if (eligibleMembers.has(JSON.stringify([candidate.projectId, candidate.userId])) &&
+          !queued.has(JSON.stringify([candidate.userId, candidate.type, candidate.resourceId + ':' + candidate.date]))) candidates.push(candidate);
+      };
+      const offsets = reminderOffsets.get(data) ?? { task: 0, sprint: 0 };
+      reminderOffsets.set(data, offsets);
+      for (let scanned = 0; scanned < Math.min(256, data.todos.length) && candidates.length < limit; scanned++) {
+        const task = data.todos[offsets.task++ % data.todos.length]!;
+        if (!task.assigneeId || !task.dueDate || task.status === 'done') continue;
+        const type = task.dueDate === day && day > startDay ? 'task_due_soon'
+          : task.dueDate === previousDay && day > startDay ? 'task_overdue' : undefined;
+        if (type) add({ type, userId: task.assigneeId, projectId: task.projectId, resourceId: task.id, date: task.dueDate });
+      }
+      if (day > startDay && candidates.length < limit) {
+        for (let scanned = 0; scanned < Math.min(128, data.sprints.length) && candidates.length < limit; scanned++) {
+          const sprint = data.sprints[offsets.sprint++ % data.sprints.length]!;
+          if (sprint.status !== 'active' || sprint.endDate !== day) continue;
+          for (const member of members(data)) {
+            if (candidates.length >= limit) break;
+            if (member.projectId === sprint.projectId) add({ type: 'sprint_ending_soon', userId: member.userId,
+              projectId: sprint.projectId, resourceId: sprint.id, date: day });
+          }
+        }
+      }
+      return candidates;
+    }),
+    listNotifications: (userId, page) => read([userId, page], () => visibleNotifications(data, userId, page.now)
+      .filter((row) => (!page.unreadOnly || row.read_at === null) && (!page.before || row.created_at < page.before.time ||
+        row.created_at === page.before.time && row.id < page.before.id))
+      .sort((a, b) => b.created_at - a.created_at || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0)).slice(0, page.limit)),
+    unreadNotifications: (userId, now) => read([userId, now], () => visibleNotifications(data, userId, now).filter((row) => row.read_at === null).length),
+    notificationPreferences: (userId) => read(userId, () => Object.hasOwn(data.notificationPreferences ?? {}, userId)
+      ? data.notificationPreferences![userId]! : defaultPreferences),
     findDueEmailVerification: (now) => read(now, () => data.emailVerifications?.find((row) => emailWorkDue(row, now))),
     findUserById: (id) => read(id, () => data.users.find((user) => user.id === id)),
     findUserByEmail: (email) => read(email, () => data.users.find((user) => user.email === email)),
@@ -99,6 +171,22 @@ function writeOperations(data: Data, scope: WriteScope, perform: Perform): Omit<
   function account() {
     if (scope.kind !== 'account') throw new StorageError('WRITE_SCOPE', 'An account write scope is required.');
     return data.users.find((user) => user.id === scope.userId && (user.sessionVersion ?? 0) === scope.sessionVersion);
+  }
+
+  function removeNotifications(matches: (row: import('./notifications.js').Notification) => boolean) {
+    if (!data.notifications) return;
+    const ids = new Set(data.notifications.filter(matches).map((row) => row.id));
+    data.notifications = data.notifications.filter((row) => !ids.has(row.id));
+    if (data.notificationDeliveries) data.notificationDeliveries = data.notificationDeliveries.filter((row) => !ids.has(row.notification_id));
+  }
+
+  function assertAssignee(projectId: string, userId: string | null | undefined) {
+    if (userId == null) return;
+    if (data.users.some((user) => user.id === userId) && (
+      data.projects.some((project) => project.id === projectId && project.userId === userId) ||
+      data.projectMembers?.some((member) => member.projectId === projectId && member.userId === userId)
+    )) return;
+    throw new StorageError('INVALID_RELATION', 'Task assignee must be a current project member.');
   }
 
   function requireOwner(ownerId: string) {
@@ -159,6 +247,9 @@ function writeOperations(data: Data, scope: WriteScope, perform: Perform): Omit<
       const index = data.projectMembers?.findIndex((row) => row.projectId === projectId && row.userId === userId && row.role !== 'owner') ?? -1;
       if (index < 0) throw new StorageError('INVALID_RELATION', 'Project member not found.');
       data.projectMembers!.splice(index, 1);
+      for (const todo of data.todos) {
+        if (todo.projectId === projectId && todo.assigneeId === userId) todo.assigneeId = null;
+      }
     }),
     insertInvitation: (input) => perform(() => {
       const row = invitationRow.parse(input);
@@ -210,6 +301,50 @@ function writeOperations(data: Data, scope: WriteScope, perform: Perform): Omit<
         else rows[index] = row;
       });
     },
+    insertNotification: (input) => perform(() => {
+      const row = notificationRow.parse(input);
+      requireProject(row.project_id);
+      const rows = data.notifications ??= [];
+      if (rows.some((item) => item.user_id === row.user_id && item.type === row.type && item.event_key === row.event_key)) return false;
+      rows.push(row);
+      return true;
+    }),
+    saveNotificationDelivery: (input) => perform(() => {
+      const row = notificationDeliveryRow.parse(input);
+      const event = data.notifications?.find((entry) => entry.id === row.notification_id);
+      if (!event) return;
+      requireProject(event.project_id);
+      const queue = data.notificationDeliveries ??= [];
+      const index = queue.findIndex((entry) => entry.notification_id === row.notification_id);
+      if (index === -1) queue.push(row);
+      else queue[index] = row;
+    }),
+    closeTaskAssignmentDeliveries: (todoId) => perform(() => {
+      const todo = data.todos.find((item) => item.id === todoId);
+      if (!todo) return;
+      requireProject(todo.projectId);
+      const ids = new Set((data.notifications ?? []).filter((row) => row.todo_id === todoId && row.type === 'task_assigned').map((row) => row.id));
+      for (const row of data.notificationDeliveries ?? []) {
+        if (ids.has(row.notification_id) && (row.delivery_status === 'pending' || row.delivery_status === 'sending')) {
+          row.delivery_status = 'closed';
+          row.lease_until = null;
+        }
+      }
+    }),
+    markNotificationsRead: (id, now) => perform(() => {
+      if (scope.kind !== 'account' || !account()) throw new StorageError('WRITE_SCOPE', 'An active account scope is required.');
+      const rows = visibleNotifications(data, scope.userId, now).filter((row) => id === null || row.id === id);
+      for (const row of rows) row.read_at ??= Math.max(now, row.created_at);
+      return id === null || rows.length > 0;
+    }),
+    saveNotificationPreferences: (changes) => perform(() => {
+      if (scope.kind !== 'account' || !account()) throw new StorageError('WRITE_SCOPE', 'An active account scope is required.');
+      const all = data.notificationPreferences ??= {};
+      const current = Object.hasOwn(all, scope.userId) ? all[scope.userId] : defaultPreferences;
+      const next = preferenceSchema.parse({ ...current, ...changes });
+      data.notificationPreferences = { ...all, [scope.userId]: next };
+      return next;
+    }),
     updateUserProfile: (changes) => perform(() => {
       assertStorageText(changes);
       const user = account();
@@ -271,6 +406,7 @@ function writeOperations(data: Data, scope: WriteScope, perform: Perform): Omit<
       data.todos = data.todos.filter((t) => t.projectId !== id);
       data.sprints = data.sprints.filter((s) => s.projectId !== id);
       if (data.projectMembers) data.projectMembers = data.projectMembers.filter((row) => row.projectId !== id);
+      removeNotifications((row) => row.project_id === id);
       if (data.projectInvitations) data.projectInvitations = data.projectInvitations.filter((row) => row.projectId !== id);
       if (data.invitationDeliveries) data.invitationDeliveries = data.invitationDeliveries.filter((row) => row.project_id !== id);
       return remove(data.projects, id);
@@ -298,12 +434,14 @@ function writeOperations(data: Data, scope: WriteScope, perform: Perform): Omit<
       if (data.todos.some((todo) => todo.sprintId === id)) {
         throw new StorageError('INVALID_RELATION', 'Move the sprint todos before deleting the sprint.');
       }
+      removeNotifications((row) => row.sprint_id === id);
       return remove(data.sprints, id);
     }),
     insertTodo: (todo) => perform(() => {
       assertStorageText(todo);
       requireProject(todo.projectId);
       assertSprintAssignment(todo.projectId, todo.sprintId);
+      assertAssignee(todo.projectId, todo.assigneeId);
       insert(data.todos, todo);
     }),
     updateTodo: (id, changes) => perform(() => {
@@ -312,6 +450,7 @@ function writeOperations(data: Data, scope: WriteScope, perform: Perform): Omit<
       if (!todo) return false;
       requireProject(todo.projectId);
       if (changes.sprintId !== undefined) assertSprintAssignment(todo.projectId, changes.sprintId);
+      assertAssignee(todo.projectId, changes.assigneeId);
       applyPatch<TodoRecord, typeof todoFields[number]>(todo, changes, todoFields);
       return true;
     }),
@@ -320,6 +459,7 @@ function writeOperations(data: Data, scope: WriteScope, perform: Perform): Omit<
       const todo = data.todos.find((row) => row.id === id);
       if (!todo) return false;
       requireProject(todo.projectId);
+      removeNotifications((row) => row.todo_id === id);
       return remove(data.todos, id);
     }),
     setTodoOrders: (changes) => perform(() => {

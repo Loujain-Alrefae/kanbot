@@ -53,10 +53,11 @@ export const todoRow = z.object({
   id: text, project_id: text, sprint_id: nullableText, key: text, title: text, description: text,
   type: z.enum(TODO_TYPES), status: z.enum(TODO_STATUSES), priority: z.enum(TODO_PRIORITIES),
   story_points: z.literal(STORY_POINTS).nullable(), labels: z.array(text), due_date: nullableText,
-  todo_order: int8, ...timestamps, completed_at: nullableText,
+  assignee_id: nullableText.optional(), todo_order: int8, ...timestamps, completed_at: nullableText,
 }).transform((row): TodoRecord => ({
   id: row.id, projectId: row.project_id, sprintId: row.sprint_id, key: row.key,
   title: row.title, description: row.description, type: row.type, status: row.status, priority: row.priority,
   storyPoints: row.story_points, labels: row.labels, dueDate: row.due_date, order: row.todo_order,
+  ...(row.assignee_id !== undefined && { assigneeId: row.assignee_id }),
   createdAt: row.created_at, updatedAt: row.updated_at, completedAt: row.completed_at,
 }));

@@ -18,7 +18,7 @@ export function useProjectPermissions(projectId?: string) {
     const verified = verification.isSuccess && Boolean(verification.data.emailVerifiedAt)
     const id = projectId ?? params.projectId
     const role = isSuccess ? projectRole(data.find((project) => project.id === id)?.role) : undefined
-    return { role, can: (permission: ProjectPermission) => canProject(role, permission, verified) }
+    return { role, verified, can: (permission: ProjectPermission) => canProject(role, permission, verified) }
 }
 
 export function useRequireProjectPermission(projectId?: string) {

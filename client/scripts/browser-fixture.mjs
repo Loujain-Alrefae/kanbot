@@ -159,7 +159,12 @@ export async function openPage(browser, sharedContext) {
             windowsVirtualKeyCode: { Backspace: 8, " ": 32, ArrowDown: 40, Escape: 27, Delete: 46, ArrowLeft: 37, ArrowRight: 39 }[key] }),
         width: (width, mobile = false) => page.send("Emulation.setDeviceMetricsOverride", { width, height: 844, deviceScaleFactor: 1, mobile }),
         key: async (key, windowsVirtualKeyCode) => {
-            for (const type of ["keyDown", "keyUp"]) await page.send("Input.dispatchKeyEvent", { type, key, code: key, windowsVirtualKeyCode })
+            for (const type of ["keyDown", "keyUp"]) {
+                await page.send("Input.dispatchKeyEvent", {
+                    type, key, code: key === " " ? "Space" : key, windowsVirtualKeyCode,
+                    ...(type === "keyDown" && key === "Enter" ? { text: "\r" } : {}),
+                })
+            }
         },
         screenshot: async (file, fullPage = false) => {
             if (!file) return

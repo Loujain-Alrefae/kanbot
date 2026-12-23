@@ -11,6 +11,7 @@ import { TodoRow } from "./TodoRow"
 interface SprintSectionProps {
     sprint: Sprint
     todos: Todo[]
+    allTodos?: Todo[]
     moveTargets: Sprint[]
     activeSprint: Sprint | undefined
     onOpenTodo: (todo: Todo) => void
@@ -21,6 +22,7 @@ interface SprintSectionProps {
 export function SprintSection({
     sprint,
     todos,
+    allTodos = todos,
     moveTargets,
     activeSprint,
     onOpenTodo,
@@ -64,7 +66,7 @@ export function SprintSection({
             </h2>
 
             <span className="w-full text-[13px] text-muted-foreground @lg:w-auto">
-            {formatDateRange(sprint.startDate, sprint.endDate)} · {summarizeTodos(todos)}
+            {formatDateRange(sprint.startDate, sprint.endDate)} · {summarizeTodos(allTodos)}
             </span>
 
             {can("sprint") && <div className="flex w-full flex-wrap items-center gap-2 @lg:ml-auto @lg:w-auto">

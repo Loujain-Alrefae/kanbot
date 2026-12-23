@@ -31,5 +31,10 @@ export function publishProfile(cache: QueryClient, version: number, profile: Use
         cache.setQueryData<ProjectMemberView[]>(queryKey,
             (roster) => roster?.map((row) => row.userId === id ? { ...row, name } : row))
     }
+    void Promise.all([
+        cache.invalidateQueries({ queryKey: ['todos'] }),
+        cache.invalidateQueries({ queryKey: ['todo'] }),
+        cache.invalidateQueries({ queryKey: ['sprints'] }),
+    ])
     return true
 }

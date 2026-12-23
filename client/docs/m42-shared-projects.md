@@ -34,7 +34,7 @@ Use http://127.0.0.1:4177/login to try the following accounts. The four M4.2 acc
 
 The legacy account uses `synthetic-legacy-password`. Sign out between accounts, or use separate browser profiles. Compare the three project filters and switch between the two roadmaps with the admin account. They intentionally have the same project key. For the legacy account, choose **Verify email** and **Send verification code**, then run `readCode(legacy.email)` and confirm in the same login session.
 
-Create a sprint from the Team roadmap backlog using the Owner or Admin account, start it, and select **Summarize** on the board to save a Mock AI summary. The Member can open that summary under **Sprints**. Use **Add multiple todos** to create backlog entries and use the drag handles to move or reorder them.
+Create a sprint from the Team roadmap backlog using the Owner or Admin account, start it, and select **Summarize** on the board to save a Mock AI summary. The Member can open that summary under **Sprints**. Use quick create to add backlog entries and use the drag handles to move or reorder them.
 
 For the automated scenarios, stop the manual fixture with `await fixture.stop()` and start Chrome with a disposable profile and a local DevTools port. The scripts each start and stop their own fixture. Run them sequentially from client/.
 

@@ -17,11 +17,12 @@ import { SprintHeader } from "./SprintHeader"
 import { TodoCardPreview } from "./TodoCardPreview"
 
 interface SprintBoardProps {
+    filtered?: boolean
     board: SprintBoardResponse
     onOpenTodo: (todo: Todo) => void
 }
 
-export function SprintBoard({ board, onOpenTodo }: SprintBoardProps) {
+export function SprintBoard({ board, onOpenTodo, filtered }: SprintBoardProps) {
     const { can } = useProjectPermissions(board.sprint.projectId)
     const [completing, setCompleting] = useState(false)
     const openSummary = useAiUiStore((s) => s.openSummary)
@@ -30,6 +31,7 @@ export function SprintBoard({ board, onOpenTodo }: SprintBoardProps) {
     const announceMove = useAnnounceMove()
 
     function commitMove(todo: Todo, status: TodoStatus, position: number) {
+        if (filtered || !can('editTodo')) return
         const from = locateInColumns(board.columns, todo.id)
 
         moveTodo.mutate(
@@ -56,15 +58,16 @@ export function SprintBoard({ board, onOpenTodo }: SprintBoardProps) {
         {/* Progress follows the cache (board.columns), not the drag copy: it must not change until the card is dropped. */}
         <SprintHeader
             sprint={board.sprint}
-            totals={boardTotals(board.columns)}
+            totals={filtered ? { ...board.sprint.stats, unfinishedTodos: board.sprint.stats.totalTodos - board.sprint.stats.doneTodos } : boardTotals(board.columns)}
             actions={
             <>
                 {can("read") && <AiButton onClick={openSummary}>{can("aiSummary") ? "Summarize" : "View summary"}</AiButton>}
-                {can("sprint") && <Button onClick={() => setCompleting(true)}>Complete sprint</Button>}
+                {!filtered && can("sprint") && <Button onClick={() => setCompleting(true)}>Complete sprint</Button>}
             </>
             }
         />
 
+        {filtered && <p className="text-sm text-muted-foreground">Clear the assignee filter to reorder or complete the sprint.</p>}
         <DndContext {...dnd.contextProps}>
             <div
             role="region"
@@ -76,6 +79,7 @@ export function SprintBoard({ board, onOpenTodo }: SprintBoardProps) {
                 <BoardColumn
                 key={status}
                 status={status}
+                locked={filtered || !can('editTodo')}
                 todos={dnd.columns[status]}
                 onOpenTodo={onOpenTodo}
                 onMoveTodo={handleMenuMove}

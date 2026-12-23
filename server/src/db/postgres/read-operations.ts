@@ -7,6 +7,10 @@ import type { ReadTx } from '../storage.js';
 import { assertStorageText } from '../storage-text.js';
 import { projectRow, sprintRow, todoRow, userRow } from './read-rows.js';
 
+import { defaultPreferences, notificationDeliveryRow, notificationRow, preferenceSchema } from "../notifications.js";
+
+import { notificationVisibility } from "./notification-visibility.js";
+
 type Perform = <T>(work: () => Promise<T>) => Promise<T>;
 
 const rank = { active: 0, planned: 1, completed: 2 };
@@ -19,8 +23,10 @@ const sprintColumns = `s.id, s.project_id, s.name, s.goal, s.status, s.start_dat
     s.completed_stats, s.summary, s.created_at, s.updated_at`;
 const ownedProject = `(SELECT row_to_json(selected) FROM (SELECT ${projectColumns}) AS selected) AS owned_project`;
 
-export function createPostgresReadTx(client: PoolClient, schema: string, perform: Perform, ownerMembership: boolean, userProfile = false): ReadTx {
+export function createPostgresReadTx(client: PoolClient, schema: string, perform: Perform, ownerMembership: boolean, userProfile = false, taskAssignment = false): ReadTx {
+  const taskColumns = todoColumns + (taskAssignment ? ', t.assignee_id' : '');
   const userColumns = 'id, name, email, password_hash, created_at' + (userProfile ? ', job_title, bio, session_version' : '');
+  const visible = notificationVisibility(schema);
   const users = `"${schema}".users`;
   const projects = `"${schema}".projects`;
   const sprints = `"${schema}".sprints`;
@@ -48,6 +54,10 @@ export function createPostgresReadTx(client: PoolClient, schema: string, perform
   const decodeDelivery = (raw: Record<string, unknown>) => invitationDeliveryRow.parse({ ...raw,
     expires_at: Number(raw.expires_at), next_attempt_at: Number(raw.next_attempt_at),
     lease_until: raw.lease_until === null ? null : Number(raw.lease_until) });
+  const decodeNotificationDelivery = (row: Record<string, unknown>) => notificationDeliveryRow.parse({
+    ...row, next_attempt_at: Number(row.next_attempt_at), expires_at: Number(row.expires_at),
+    lease_until: row.lease_until === null ? null : Number(row.lease_until),
+  });
   type Param = string | null;
   const owned = <T>(row: z.ZodType<T>) => (value: { owned_project?: unknown }) => ({
     record: row.parse(value), project: projectRow.parse(value.owned_project),
@@ -115,6 +125,51 @@ export function createPostgresReadTx(client: PoolClient, schema: string, perform
       WHERE lower(btrim(email, E' \\t\\r\\n\\f\\013')) = $1 LIMIT 1`, [email], () => true)),
     findEmailVerification: (id) => one(`SELECT to_jsonb(v) AS state FROM ${verifications} v WHERE user_id = $1`,
       [id], (row) => parseEmailVerification(row.state)),
+    findNotification: (id) => one(`SELECT * FROM "${schema}".notifications WHERE id=$1`,[id], (row) =>
+      notificationRow.parse({ ...row, created_at: Number(row.created_at), read_at: row.read_at === null ? null : Number(row.read_at) })),
+    findNotificationDelivery: (id) => one(`SELECT * FROM "${schema}".notification_deliveries WHERE notification_id=$1`,[id], decodeNotificationDelivery),
+    dueNotificationDelivery: (now) => one(`SELECT * FROM "${schema}".notification_deliveries
+      WHERE (delivery_status='pending' AND next_attempt_at <= $1::bigint)
+        OR (delivery_status='sending' AND lease_until <= $1::bigint)
+      ORDER BY next_attempt_at,notification_id LIMIT 1`,[String(now)],decodeNotificationDelivery),
+    reminderCandidates: (day, previousDay, startDay, limit) => perform(async () => {
+      const { rows } = await client.query<import('../notifications.js').ReminderCandidate>(`
+        SELECT c.* FROM (
+          SELECT CASE WHEN t.due_date=$1 THEN 'task_due_soon' ELSE 'task_overdue' END AS type,
+            t.project_id AS "projectId", t.id AS "resourceId", t.assignee_id AS "userId", t.due_date AS date
+          FROM ${todos} t WHERE t.assignee_id IS NOT NULL AND t.status <> 'done'
+            AND $1 > $3 AND t.due_date IN ($1,$2)
+          UNION ALL
+          SELECT 'sprint_ending_soon', s.project_id, s.id, m.user_id, s.end_date FROM ${sprints} s
+          JOIN ${members} m ON m.project_id=s.project_id WHERE $1 > $3 AND s.status='active' AND s.end_date=$1
+        ) c WHERE EXISTS (SELECT 1 FROM ${members} m WHERE m.project_id=c."projectId" AND m.user_id=c."userId"
+          AND (m.role='owner' OR EXISTS (SELECT 1 FROM ${users} u
+            JOIN ${verifications} e ON e.user_id=u.id AND e.email=u.email
+            WHERE u.id=m.user_id AND e.verified_at IS NOT NULL)))
+          AND NOT EXISTS (SELECT 1 FROM "${schema}".notifications n WHERE n.user_id=c."userId"
+          AND n.type=c.type AND n.event_key=c."resourceId" || ':' || c.date)
+        LIMIT $4`, [day, previousDay, startDay, limit]);
+      return rows;
+    }),
+    listNotifications: (userId, page) => perform(async () => {
+      const result = await client.query(`SELECT n.* FROM "${schema}".notifications n
+        WHERE n.user_id=$1 AND ${visible} AND (NOT $3::boolean OR read_at IS NULL)
+        AND ($4::bigint IS NULL OR (created_at,id) < ($4::bigint,$5::text COLLATE "C"))
+        ORDER BY created_at DESC,id DESC LIMIT $6`,
+      [userId, page.now, Boolean(page.unreadOnly), page.before?.time ?? null, page.before?.id ?? null, page.limit]);
+      return result.rows.map((row) => notificationRow.parse({ ...row, created_at: Number(row.created_at),
+        read_at: row.read_at === null ? null : Number(row.read_at) }));
+    }),
+    unreadNotifications: (userId, now) => perform(async () => {
+      const { rows } = await client.query(`SELECT count(*) AS total FROM "${schema}".notifications n
+        WHERE n.user_id=$1 AND ${visible} AND read_at IS NULL`, [userId, now]);
+      return Number(rows[0]?.total ?? 0);
+    }),
+    notificationPreferences: (userId) => perform(async () => {
+      const { rows } = await client.query(`SELECT task_assigned,task_due_soon,task_overdue,sprint_ending_soon
+        FROM "${schema}".notification_preferences WHERE user_id=$1`, [userId]);
+      return rows[0] ? preferenceSchema.parse(rows[0]) : defaultPreferences;
+    }),
     findDueEmailVerification: (now) => one(`SELECT to_jsonb(v) AS state FROM ${verifications} v
       WHERE token_hash IS NOT NULL AND (expires_at <= $1 OR
         delivery_status IN ('pending', 'sending') AND coalesce(lease_until, next_attempt_at) <= $1)
@@ -136,7 +191,7 @@ export function createPostgresReadTx(client: PoolClient, schema: string, perform
         const { record, project } = owned(sprintRow)(row);
         return { sprint: record, project };
       }),
-    findOwnedTodo: (ownerId, id) => one(`SELECT ${todoColumns}, ${ownedProject}
+    findOwnedTodo: (ownerId, id) => one(`SELECT ${taskColumns}, ${ownedProject}
         FROM ${todos} t JOIN ${projects} p ON p.id = t.project_id WHERE p.user_id = $1 AND t.id = $2`,
       [ownerId, id], (row) => {
         const { record, project } = owned(todoRow)(row);
@@ -144,7 +199,7 @@ export function createPostgresReadTx(client: PoolClient, schema: string, perform
       }),
     findSprintInProject: (projectId, id) => one(`SELECT ${sprintColumns} FROM ${sprints} s WHERE s.project_id = $1 AND s.id = $2`,
       [projectId, id], (row) => sprintRow.parse(row)),
-    findTodoInProject: (projectId, id) => one(`SELECT ${todoColumns} FROM ${todos} t WHERE t.project_id = $1 AND t.id = $2`,
+    findTodoInProject: (projectId, id) => one(`SELECT ${taskColumns} FROM ${todos} t WHERE t.project_id = $1 AND t.id = $2`,
       [projectId, id], (row) => todoRow.parse(row)),
     listProjectSprints: (projectId) => many(`SELECT ${sprintColumns} FROM ${sprints} s WHERE s.project_id = $1 ORDER BY s.insertion_ordinal`,
       [projectId], sprintRow, (a, b) => rank[a.status] - rank[b.status] || (a.status === 'completed'
@@ -153,7 +208,7 @@ export function createPostgresReadTx(client: PoolClient, schema: string, perform
       [projectId], (row) => sprintRow.parse(row)),
     listProjectTodos: (projectId, sprintId) => {
       const filter = sprintId === undefined ? '' : sprintId === null ? ' AND t.sprint_id IS NULL' : ' AND t.sprint_id = $2';
-      return many(`SELECT ${todoColumns} FROM ${todos} t WHERE t.project_id = $1${filter} ORDER BY t.insertion_ordinal`,
+      return many(`SELECT ${taskColumns} FROM ${todos} t WHERE t.project_id = $1${filter} ORDER BY t.insertion_ordinal`,
         typeof sprintId === 'string' ? [projectId, sprintId] : [projectId], todoRow);
     },
     listOrderedTodos: (projectId, sprintId, options) => {
@@ -161,7 +216,7 @@ export function createPostgresReadTx(client: PoolClient, schema: string, perform
       let filter = sprintId === null ? 't.sprint_id IS NULL' : `t.sprint_id = $${params.push(sprintId)}`;
       if (sprintId !== null && options?.status !== undefined) filter += ` AND t.status = $${params.push(options.status)}`;
       if (options?.exceptId !== undefined) filter += ` AND t.id <> $${params.push(options.exceptId)}`;
-      return many(`SELECT ${todoColumns} FROM ${todos} t WHERE t.project_id = $1 AND ${filter} ORDER BY t.insertion_ordinal`,
+      return many(`SELECT ${taskColumns} FROM ${todos} t WHERE t.project_id = $1 AND ${filter} ORDER BY t.insertion_ordinal`,
         params, todoRow, (a, b) => a.order - b.order || a.createdAt.localeCompare(b.createdAt));
     },
   };

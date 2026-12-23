@@ -150,6 +150,7 @@ export const STORY_POINTS = [1, 2, 3, 5, 8, 13] as const;
 export type StoryPoints = (typeof STORY_POINTS)[number];
 
 export interface Todo {
+  assignee?: { id: string; name: string } | null;
   id: string;
   projectId: string;
   /** null = the todo is in the backlog. */

@@ -51,7 +51,7 @@ async function checkedRecipient(tx: ReadTx, actor: string) {
 }
 
 export class ProjectTeams {
-  constructor(private readonly storage: Storage, private readonly key?: Buffer, private readonly now = Date.now) {}
+  constructor(private readonly storage: Storage, private readonly key?: Buffer, private readonly now = Date.now, private readonly notifications = false) {}
 
   listMembers(actor: string, projectId: string) {
     return this.storage.read(async (tx) => {
@@ -160,6 +160,8 @@ export class ProjectTeams {
           row.claimantId !== null && row.claimantId !== actor || !await inviterEligible(tx, row)) throw notFound('Invitation');
       if (row.claimantId === null) {
         await tx.resolveInvitation(row.projectId, row.id, { claimantId: actor, status: 'pending', resolvedAt: null });
+        if (this.notifications) await tx.insertNotification({ id: randomUUID(), user_id: actor, project_id: row.projectId,
+          todo_id: null, sprint_id: null, invitation_id: row.id, type: 'project_invitation', event_key: row.id, created_at: now, read_at: null });
       }
       return { ...invitationView(row, now), projectName: project.name };
     });
