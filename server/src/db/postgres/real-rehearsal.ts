@@ -26,11 +26,11 @@ export function readRealRehearsalConfig(raw: string | undefined, usage: Role): P
   return readDedicatedMigrationConfig(realRehearsal, raw, usage);
 }
 
-export function readDedicatedMigrationConfig(target: DedicatedMigrationTarget, raw: string | undefined, usage: Role): PostgresConfig {
+export function readDedicatedMigrationConfig(target: DedicatedMigrationTarget, raw: string | undefined, usage: DedicatedRole): PostgresConfig {
   const { host, port, database, roles } = target;
   const user = roles[usage];
   try {
-    if (!raw || /[?#\u0000-\u0020\u007f]/.test(raw)) throw new Error();
+    if (!user || !raw || /[?#\u0000-\u0020\u007f]/.test(raw)) throw new Error();
     const url = new URL(raw);
     const password = decodeURIComponent(url.password);
     if (!['postgres:', 'postgresql:'].includes(url.protocol) || url.hostname !== host || Number(url.port || port) !== port ||

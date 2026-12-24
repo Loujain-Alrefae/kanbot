@@ -20,3 +20,7 @@ attempt.jsonl
 attempt-fence.json
 manifest-*.json
 http-*.json
+
+# Local backups and UI test screenshots
+/backups/
+/client/screenshots/
