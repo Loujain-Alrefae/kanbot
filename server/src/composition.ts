@@ -1,3 +1,5 @@
+import { assertNeon009Privileges, assertNeon009Schema } from './db/postgres/neon-staging-009.js';
+import { readNeon009RuntimeSettings, withNeon009Inbox } from './db/postgres/neon-staging-009-runtime.js';
 import { lstat, readdir, realpath } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -8,7 +10,7 @@ import { openJsonStorage } from './db/json-storage.js';
 import { readRuntimePostgresConfig, readStorageMode, testDatabaseName } from './db/postgres/config.js';
 import { createPostgresPool, withPostgresClient } from './db/postgres/pool.js';
 import { createPostgresReader, createPostgresStorage } from './db/postgres/reader.js';
-import { verifyProjectTeamsReadiness, verifyEmailOtpReadiness, verifyLocalCutoverApplicationReadiness, verifyLocalFinalReadiness, verifyPostgresReadiness, verifyRealRehearsalReadiness } from './db/postgres/readiness.js';
+import { verifyNeon009ApplicationReadiness, verifyProjectTeamsReadiness, verifyEmailOtpReadiness, verifyLocalCutoverApplicationReadiness, verifyLocalFinalReadiness, verifyPostgresReadiness, verifyRealRehearsalReadiness } from './db/postgres/readiness.js';
 import { readRealRehearsalConfig, realRehearsal } from './db/postgres/real-rehearsal.js';
 import { localFinal, readLocalFinalConfig } from './db/postgres/local-final.js';
 import { assertLocalCutoverConfig, isLocalCutoverTarget } from './db/postgres/local-cutover.js';
@@ -188,6 +190,35 @@ export async function prepareNeonStagingApplication(): Promise<ApplicationResour
   }
 }
 
+export async function prepareNeon009Application(): Promise<ApplicationResources> {
+  if (env.NODE_ENV !== 'test' || env.aiEnabled || env.STORAGE !== 'postgres' || env.DATABASE_URL) {
+    throw new Error('NEON_STAGING_M009_RUNTIME_ISOLATION');
+  }
+  const settings = readNeon009RuntimeSettings();
+  const target = readNeonStagingTarget('app', process.env, 9);
+  const pool = createPostgresPool(target.connection);
+  try {
+    await verifyNeon009ApplicationReadiness(pool, target.schema, target.connection.database, async (client) => {
+      await assertNeonStagingIdentity(client, target);
+      await assertNeon009Schema(client, target);
+      await assertNeon009Privileges(client, target, 'app');
+    });
+    const mock = new MockEmailProvider();
+    const storage = createPostgresStorage(pool, target.schema, { ownerMembership: true, userProfile: true, taskAssignment: true });
+    const resources = applicationResources(storage, { host: '127.0.0.1', port: settings.port },
+      settings.email, mock, true, true, true, Date.now(), true);
+    return {
+      ...resources,
+      async createApp() {
+        return withNeon009Inbox(await resources.createApp(), mock, settings.inboxKey);
+      },
+    };
+  } catch (error) {
+    await pool.end().catch(() => { throw new Error('NEON_STAGING_M009_CLEANUP'); });
+    throw error;
+  }
+}
+
 async function prepareMigrationReader(connection: PostgresConfig, { schema, host }: { schema: string; host: string },
   verify: (pool: Pool) => Promise<void>): Promise<ApplicationResources> {
   if (env.NODE_ENV !== 'test' || env.aiEnabled) throw new Error('The rehearsal application requires test mode with the local mock AI.');
@@ -208,7 +239,7 @@ async function prepareMigrationReader(connection: PostgresConfig, { schema, host
 }
 
 function applicationResources(storage: Storage, listen: ApplicationResources['listen'],
-  email?: EmailConfig, providerOverride?: EmailProvider, teamsEnabled = false, userProfile = false, taskAssignment = false, reminderFrom = Date.now()): ApplicationResources {
+  email?: EmailConfig, providerOverride?: EmailProvider, teamsEnabled = false, userProfile = false, taskAssignment = false, reminderFrom = Date.now(), sanitizeErrors = false): ApplicationResources {
   const reminders = taskAssignment ? new ReminderWorker(storage, reminderFrom) : undefined;
   const emailService = email && new EmailService(providerOverride ??
     (email.emailJs ? new EmailJsProvider(email.emailJs) :
@@ -222,8 +253,10 @@ function applicationResources(storage: Storage, listen: ApplicationResources['li
   return {
     listen,
     close: async () => {
-      await Promise.all([verification?.close(), registration?.close(), invitationOutbox?.close(), reminders?.close(), notificationOutbox?.close()]);
+      const results = await Promise.allSettled([verification?.close(), registration?.close(), invitationOutbox?.close(),
+        reminders?.close(), notificationOutbox?.close()]);
       await storage.close();
+      if (results.some((result) => result.status === 'rejected')) throw new Error('Application worker shutdown failed.');
     },
     createApp: () => {
       const app = createApp({
@@ -237,7 +270,7 @@ function applicationResources(storage: Storage, listen: ApplicationResources['li
         ai: createAiRouter(storage),
         ...(teams && { teams }),
         ...(userProfile && { profile: createProfileRouter(storage) }),
-      });
+      }, { sanitizeErrors });
       verification?.start();
       registration?.start();
       invitationOutbox?.start();

@@ -76,6 +76,11 @@ export async function verifyEmailOtpReadiness(pool: Pool, schema: string, databa
   return verifyReadiness(pool, schema, database, undefined, undefined, taskAssignment ? 9 : userProfile ? 8 : 7);
 }
 
+export async function verifyNeon009ApplicationReadiness(pool: Pool, schema: string, database: string,
+  check: (client: PoolClient) => Promise<void>) {
+  return verifyReadiness(pool, schema, database, undefined, undefined, 9, check);
+}
+
 export async function verifyRegistrationReadiness(pool: Pool, schema: string, database: string) {
   return verifyReadiness(pool, schema, database, undefined, undefined, 4);
 }
@@ -112,7 +117,8 @@ export async function verifyLocalFinalReadiness(pool: Pool) {
 
 async function verifyReadiness(pool: Pool, schema: string, database: string,
   checkReader?: (client: PoolClient) => Promise<void>,
-  checkApplication?: (client: PoolClient) => Promise<void>, version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 = 1) {
+  checkApplication?: (client: PoolClient) => Promise<void>, version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 = 1,
+  checkTarget?: (client: PoolClient) => Promise<void>) {
   if (!/^[a-z_][a-z0-9_]{0,62}$/.test(schema)) throw notReady('POSTGRES_SCHEMA_INVALID', 'Invalid PostgreSQL schema.');
   const expected = migrationManifest(await (version >= 3 ? (await readMigrations()).slice(0, version) :
     version === 2 ? readProjectMembersMigrations() : readInitialMigration()));
@@ -128,6 +134,7 @@ async function verifyReadiness(pool: Pool, schema: string, database: string,
   }
   await withPostgresClient(pool, (client) => inPostgresTransaction(client, async () => {
     await client.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY');
+    if (checkTarget) await checkTarget(client);
     if (checkReader) await checkReader(client);
     if (checkApplication) await checkApplication(client);
     const catalog = await client.query<{ target: boolean; history: boolean }>(`
@@ -197,6 +204,8 @@ async function verifyReadiness(pool: Pool, schema: string, database: string,
                 WHEN 'email_verifications_pkey' THEN 'PRIMARY KEY (user_id)'
                 WHEN 'registration_challenges_pkey' THEN 'PRIMARY KEY (email)'
                 WHEN 'project_invitation_deliveries_pkey' THEN 'PRIMARY KEY (invitation_id)'
+                WHEN 'notification_preferences_pkey' THEN 'PRIMARY KEY (user_id)'
+                WHEN 'notification_deliveries_pkey' THEN 'PRIMARY KEY (notification_id)'
                 ELSE 'PRIMARY KEY (id)'
               END
             WHEN right(con.conname, 5) = '_fkey' THEN con.contype = 'f'

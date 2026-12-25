@@ -79,7 +79,7 @@ async function history(client: PoolClient, manifest: Manifest) {
 }
 
 interface CatalogRow { kind: string; table_name: string; name: string; spec: unknown }
-async function catalog(client: PoolClient, schema: string) {
+export async function readMigrationCatalog(client: PoolClient, schema: string) {
   return (await client.query<CatalogRow>(`
     WITH relations AS (SELECT * FROM pg_class WHERE relnamespace=to_regnamespace($1))
     SELECT 'relation' AS kind, '' AS table_name, relname::text AS name,
@@ -114,7 +114,7 @@ function featureObject(row: CatalogRow) {
     (row.kind === 'column' && additions[row.table_name]?.includes(row.name));
 }
 
-function catalogDigest(rows: CatalogRow[]) {
+export function migrationCatalogDigest(rows: CatalogRow[]) {
   // Catalog row order is independent of database locale.
   return createHash('sha256').update(JSON.stringify(rows.map(row => JSON.stringify(row)).sort())).digest('hex');
 }
@@ -152,7 +152,7 @@ async function assertApplicationBounds(client: PoolClient, { appRole, schema }: 
 }
 
 async function verifyFeatures(client: PoolClient, objects: CatalogRow[], target: UpgradeTarget) {
-  if (catalogDigest(objects.filter(featureObject)) !== expectedFeatureCatalog) {
+  if (migrationCatalogDigest(objects.filter(featureObject)) !== expectedFeatureCatalog) {
     throw new UpgradeRefused('UPGRADE_FEATURE_SCHEMA_MISMATCH');
   }
   const { rows } = await client.query<{ clean: boolean }>(`
@@ -247,7 +247,7 @@ async function prepare(client: PoolClient, target: UpgradeTarget) {
 
 async function inspect(client: PoolClient, target: UpgradeTarget, manifest: Manifest) {
   const version = await history(client, manifest);
-  const objects = await catalog(client, target.schema);
+  const objects = await readMigrationCatalog(client, target.schema);
   if (version === 7 && objects.some(featureObject)) throw new UpgradeRefused('UPGRADE_PARTIAL_SCHEMA');
   const expectedTables = version === 7 ? tables : [...tables, ...notificationTables];
   const actualTables = objects.filter(row => row.kind === 'relation' &&

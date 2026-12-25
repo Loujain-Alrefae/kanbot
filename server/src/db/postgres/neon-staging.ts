@@ -7,35 +7,45 @@ export const neonStagingRoles = Object.freeze({
 });
 export const neonStagingMarker = 'kanbot:p1:neon-staging:v1';
 export const neonStagingSchemaMarker = 'kanbot:p1:synthetic-schema:v1';
+export const neon009Roles = Object.freeze({
+  migrator: 'kanbot_m009_migrator', app: 'kanbot_m009_app', reader: 'kanbot_m009_reader',
+});
+export const neon009Marker = 'kanbot:m009:neon-staging:v1';
+export const neon009Database = 'kanbot_m009';
 type Role = keyof typeof neonStagingRoles;
 export interface NeonStagingTarget {
   connection: PostgresConfig;
   schema: string;
   role: Role;
+  profile?: 9;
 }
 
 function stagingError(code: string) { return new Error('NEON_STAGING_' + code); }
 
-export function readNeonStagingTarget(role: Role, env = process.env): NeonStagingTarget {
-  const { NEON_STAGING_HOST: host, NEON_PRODUCTION_HOST: production, NEON_STAGING_SCHEMA: schema } = env;
+export function readNeonStagingTarget(role: Role, env = process.env, profile?: 9): NeonStagingTarget {
+  const prefix = profile === 9 ? 'NEON_M009' : 'NEON_STAGING';
+  const host = env[prefix + '_HOST'];
+  const production = env.NEON_PRODUCTION_HOST;
+  const schema = env[prefix + '_SCHEMA'];
   const direct = /^ep-(?![a-z0-9-]*-pooler\.)[a-z0-9-]+(?:\.[a-z0-9-]+)+\.neon\.tech$/;
   if (!host || !production || host === production || !direct.test(host) || !direct.test(production) ||
-      !schema || !/^kanbot_p1_[a-f0-9]{32}$/.test(schema)) throw stagingError('TARGET');
-  const raw = env[`NEON_STAGING_${role.toUpperCase()}_URL`];
+      !schema || !(profile === 9 ? /^kanbot_m009_[a-f0-9]{32}$/ : /^kanbot_p1_[a-f0-9]{32}$/).test(schema)) throw stagingError('TARGET');
+  const raw = env[`${prefix}_${role.toUpperCase()}_URL`];
   if (!raw) throw stagingError('CREDENTIAL_REQUIRED');
   const { connection } = readRuntimePostgresConfig(raw, schema);
-  if (connection.host !== host || connection.port !== 5432 || connection.database !== 'kanbot' ||
-      connection.user !== neonStagingRoles[role] || !connection.ssl || !connection.requireChannelBinding) {
+  if (connection.host !== host || connection.port !== 5432 || connection.database !== (profile === 9 ? neon009Database : 'kanbot') ||
+      connection.user !== (profile === 9 ? neon009Roles : neonStagingRoles)[role] || !connection.ssl || !connection.requireChannelBinding) {
     throw stagingError('TARGET');
   }
-  const configuredTimeout = env.NEON_STAGING_CONNECT_TIMEOUT_SECONDS;
+  if (profile === 9 && !new URL(raw).searchParams.has('sslmode')) throw stagingError('TLS');
+  const configuredTimeout = env[prefix + '_CONNECT_TIMEOUT_SECONDS'];
   const seconds = Number(configuredTimeout ?? maxPostgresConnectionTimeoutMillis / 1_000);
   const connectionTimeoutMillis = seconds * 1_000;
   if (!Number.isInteger(seconds) || seconds < 1 || connectionTimeoutMillis > maxPostgresConnectionTimeoutMillis ||
       (configuredTimeout !== undefined && configuredTimeout !== String(seconds))) {
     throw stagingError('INVALID_CONNECTION_TIMEOUT');
   }
-  return { connection: { ...connection, connectionTimeoutMillis }, schema, role };
+  return { connection: { ...connection, connectionTimeoutMillis }, schema, role, ...(profile === 9 && { profile }) };
 }
 
 export async function assertNeonStagingIdentity(client: PoolClient, target: NeonStagingTarget) {
@@ -50,10 +60,13 @@ export async function assertNeonStagingIdentity(client: PoolClient, target: Neon
       AND shobj_description(d.oid, 'pg_database') = $3
       AND r.rolcanlogin AND NOT (r.rolinherit OR r.rolsuper OR r.rolcreatedb OR r.rolcreaterole OR r.rolreplication OR r.rolbypassrls)
       AND NOT EXISTS (SELECT FROM pg_auth_members gm WHERE gm.member = r.oid)
-      AND ($4::boolean OR NOT has_database_privilege(d.oid, 'CREATE,TEMP')) AS approved
+      AND ($4::boolean OR NOT has_database_privilege(d.oid, 'CREATE,TEMP'))
+      AND (NOT $5::boolean OR (d.datdba<>r.oid AND (NOT $4::boolean OR
+        (has_database_privilege(d.oid, 'CREATE') AND NOT has_database_privilege(d.oid, 'TEMP,CREATE WITH GRANT OPTION'))))) AS approved
     FROM pg_database d CROSS JOIN pg_roles r
     WHERE d.datname = $1 AND r.rolname = $2`,
-    [target.connection.database, neonStagingRoles[target.role], neonStagingMarker, target.role === 'migrator']);
+    [target.connection.database, (target.profile === 9 ? neon009Roles : neonStagingRoles)[target.role],
+      target.profile === 9 ? neon009Marker : neonStagingMarker, target.role === 'migrator', target.profile === 9]);
   if (!rows[0]?.approved) throw stagingError('IDENTITY');
 }
 

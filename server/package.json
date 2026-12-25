@@ -39,7 +39,7 @@
     "test:migration-rehearsal": "tsx --test src/scripts/migration-rehearsal.test.ts",
     "test:local-final": "tsx --test src/scripts/local-final.test.ts",
     "test:local-cutover": "tsx --test src/scripts/local-cutover.test.ts",
-    "test:neon-staging": "tsx --test src/scripts/neon-staging.test.ts",
+    "test:neon-staging": "tsx --test src/scripts/neon-staging.test.ts src/scripts/neon-staging-009.test.ts",
     "test:real-rehearsal": "tsx --test src/scripts/real-rehearsal.test.ts",
     "test:real-rehearsal-acl": "tsx --test src/scripts/real-rehearsal-acl.test.ts"
   },

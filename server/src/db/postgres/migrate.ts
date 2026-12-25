@@ -143,7 +143,7 @@ async function provisionMigrationSchema(pool: Pool, schema: string, marker: stri
   }));
 }
 
-async function applyMigrations(client: PoolClient, name: string, migrations: readonly Migration[]) {
+export async function applyMigrations(client: PoolClient, name: string, migrations: readonly Migration[]) {
   const manifest = migrationManifest(migrations);
   await client.query(`SET LOCAL search_path TO "${name}", pg_catalog`);
   await client.query(`

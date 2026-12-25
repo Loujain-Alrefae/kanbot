@@ -2,7 +2,7 @@ import cors from 'cors';
 import express, { type RequestHandler, type Router } from 'express';
 import helmet from 'helmet';
 import { env } from './config/env.js';
-import { errorHandler, notFoundHandler } from './middleware/errorHandler.js';
+import { createErrorHandler, errorHandler, notFoundHandler } from './middleware/errorHandler.js';
 import { requestLogger } from './middleware/requestLogger.js';
 import type { HealthResponse } from './types/api.js';
 
@@ -19,7 +19,7 @@ interface ApplicationRoutes {
   profile?: Router;
 }
 
-export function createApp(routes: ApplicationRoutes) {
+export function createApp(routes: ApplicationRoutes, { sanitizeErrors = false } = {}) {
   const app = express();
 
   app.use(helmet());
@@ -43,6 +43,6 @@ export function createApp(routes: ApplicationRoutes) {
   app.use('/api', routes.board, routes.todos, routes.sprints, routes.ai);
 
   app.use(notFoundHandler);
-  app.use(errorHandler);
+  app.use(sanitizeErrors ? createErrorHandler(true) : errorHandler);
   return app;
 }
