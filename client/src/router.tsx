@@ -1,22 +1,8 @@
 import { createBrowserRouter, Navigate } from "react-router"
-import { GuestRoute, ProtectedRoute } from "@/features/auth/components/RouteGuards"
-import { LoginPage } from "@/features/auth/pages/LoginPage"
-import { EmailVerificationPage } from '@/features/auth/pages/EmailVerificationPage'
-import { RegisterPage } from "@/features/auth/pages/RegisterPage"
-import { AppShell } from "@/components/layout/AppShell"
+import { GuestRoute, ProtectedRoute, RootRedirect } from "@/features/auth/components/RouteGuards"
+import { Spinner } from "@/components/Spinner"
 import { RouteErrorPage } from "@/components/RouteErrorPage"
-import { ProfilePage } from "@/features/profile/ProfilePage"
-import { MembersPage } from "@/features/team/MembersPage"
-import { ProjectsPage } from "@/features/projects/pages/ProjectsPage"
-import { BacklogPage } from "@/features/backlog/pages/BacklogPage"
-import { BoardPage } from "@/features/board/pages/BoardPage"
-import { SprintsPage } from "@/features/sprints/pages/SprintsPage"
-import { ProjectRoute } from "@/features/projects/components/ProjectRoute"
-import { InvitationLinkPage } from "@/features/invitations/InvitationLinkPage"
-import { ReceivedInvitationsPage } from "@/features/invitations/ReceivedInvitationsPage"
 import { captureInvitationLink, clearInvitation, invitationRoute, receivedRoute } from "@/features/invitations/link"
-import { NotFoundPage } from "@/features/errors/pages/NotFoundPage"
-
 
 captureInvitationLink(window.location, window.history)
 window.addEventListener("hashchange", () => captureInvitationLink(window.location, window.history))
@@ -34,12 +20,19 @@ export const router = createBrowserRouter([
   {
     // Pathless root: any error thrown while rendering a page below ends here instead of React Router's default screen.
     errorElement: <RouteErrorPage />,
+    hydrateFallbackElement: <div className="grid min-h-dvh place-items-center"><Spinner /></div>,
     children: [
       {
         element: <GuestRoute />,
         children: [
-          { path: "/login", element: <LoginPage /> },
-          { path: "/register", element: <RegisterPage /> },
+          {
+            path: "/login",
+            lazy: async () => ({ Component: (await import("@/features/auth/pages/LoginPage")).LoginPage }),
+          },
+          {
+            path: "/register",
+            lazy: async () => ({ Component: (await import("@/features/auth/pages/RegisterPage")).RegisterPage }),
+          },
           { path: "/register/verify", element: <Navigate to="/register" replace /> },
           { path: "/register/complete", element: <Navigate to="/register" replace /> },
         ],
@@ -48,30 +41,59 @@ export const router = createBrowserRouter([
         element: <ProtectedRoute />,
         children: [
           {
-            element: <AppShell />,
+            lazy: async () => ({ Component: (await import("@/components/layout/AppShell")).AppShell }),
             children: [
-              { path: "/profile", element: <ProfilePage /> },
-              { path: "/projects", element: <ProjectsPage /> },
-              { path: receivedRoute, element: <ReceivedInvitationsPage /> },
+              {
+                path: "/profile",
+                lazy: async () => ({ Component: (await import("@/features/profile/ProfilePage")).ProfilePage }),
+              },
+              {
+                path: "/projects",
+                lazy: async () => ({ Component: (await import("@/features/projects/pages/ProjectsPage")).ProjectsPage }),
+              },
+              {
+                path: receivedRoute,
+                lazy: async () => ({ Component: (await import("@/features/invitations/ReceivedInvitationsPage")).ReceivedInvitationsPage }),
+              },
               {
                 path: "/projects/:projectId",
-                element: <ProjectRoute />,
+                lazy: async () => ({ Component: (await import("@/features/projects/components/ProjectRoute")).ProjectRoute }),
                 children: [
                   { index: true, element: <Navigate to="backlog" replace /> },
-                  { path: "backlog", element: <BacklogPage /> },
-                  { path: "board", element: <BoardPage /> },
-                  { path: "members", element: <MembersPage /> },
-                  { path: "sprints/:sprintId?", element: <SprintsPage /> },
+                  {
+                    path: "backlog",
+                    lazy: async () => ({ Component: (await import("@/features/backlog/pages/BacklogPage")).BacklogPage }),
+                  },
+                  {
+                    path: "board",
+                    lazy: async () => ({ Component: (await import("@/features/board/pages/BoardPage")).BoardPage }),
+                  },
+                  {
+                    path: "members",
+                    lazy: async () => ({ Component: (await import("@/features/team/MembersPage")).MembersPage }),
+                  },
+                  {
+                    path: "sprints/:sprintId?",
+                    lazy: async () => ({ Component: (await import("@/features/sprints/pages/SprintsPage")).SprintsPage }),
+                  },
                 ],
               },
             ],
           },
         ],
       },
-      { path: invitationRoute, element: <InvitationLinkPage /> },
-      { path: "/verify-email", element: <EmailVerificationPage /> },
-      { path: "/", element: <Navigate to="/projects" replace /> },
-      { path: "*", element: <NotFoundPage /> },
+      {
+        path: invitationRoute,
+        lazy: async () => ({ Component: (await import("@/features/invitations/InvitationLinkPage")).InvitationLinkPage }),
+      },
+      {
+        path: "/verify-email",
+        lazy: async () => ({ Component: (await import("@/features/auth/pages/EmailVerificationPage")).EmailVerificationPage }),
+      },
+      { path: "/", element: <RootRedirect /> },      {
+        path: "*",
+        lazy: async () => ({ Component: (await import("@/features/errors/pages/NotFoundPage")).NotFoundPage }),
+      },
     ],
   },
 ])

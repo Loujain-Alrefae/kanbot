@@ -124,6 +124,32 @@ try {
     await member.click("Save")
     await member.text("Edited team task")
 
+    await member.evaluate("document.activeElement?.blur()")
+    await member.key("?", 191)
+    await member.text("Keyboard shortcuts")
+    await member.press("Escape")
+    await member.wait("!document.querySelector('[role=dialog][data-open]')", "shortcuts dialog closes")
+
+    await member.click("Edited team task")
+    const chatPath = "/api" + teamPath + "/ai/chat"
+    await member.fault(chatPath, "rate-limit")
+    await member.click("Improve with AI")
+    await member.text("Kanbot Assistant")
+    await member.text("Improve this todo.")
+    await member.text("Too many requests")
+    await member.stopIntercepting()
+    await member.click("Try again")
+    const reply = "Boolean(document.querySelector('[aria-label=Conversation] .wrap-break-word p'))"
+    await member.wait(reply, "formatted assistant reply after retry")
+    assert.equal(member.count(chatPath), 2)
+    await member.reload()
+    await member.click("Ask AI")
+    await member.text("Improve this todo.")
+    await member.wait(reply, "restored assistant reply after reload")
+    assert.equal(member.count(chatPath), 2)
+    await member.press("Escape")
+    await member.wait("!document.querySelector('[role=dialog][data-open]')", "assistant closes")
+
     await absent(member, "Add multiple todos")
     await member.evaluate("document.getElementById('quick-create-input').focus()")
     await member.insertText("Batch two")
@@ -140,12 +166,28 @@ try {
     await until(async () => (await request("GET", teamPath + "/todos?sprintId=backlog", 200, await member.session())).todos[0]?.id !== first.id,
         "member drag reorder committed")
 
+    const activeBoardPath = "/api/sprints/" + sprint.id + "/todos"
+    await member.navigate(teamPath + "/sprints/missing")
+    await member.text("Sprint not found")
+    assert.equal(member.count(activeBoardPath, "GET"), 0)
+    await member.click("Ask AI")
+    await member.wait(`[...document.querySelectorAll('button')].some(button =>
+        button.textContent.trim() === 'Daily stand-up' && !button.disabled)`, "stand-up has the active board")
+    assert.equal(member.count(activeBoardPath, "GET"), 1)
+    await member.click("Daily stand-up")
+    await member.text("Sprint: Team iteration")
+    await until(async () => (await member.response(chatPath).catch(() => undefined))?.source === "mock", "stand-up response")
+
     await member.navigate(teamPath + "/sprints/" + sprint.id)
     await member.text("Mock AI")
     await absent(member, "Regenerate")
     await member.width(390)
     if (!await member.evaluate("document.documentElement.classList.contains('dark')")) await member.clickAria("Switch to dark mode")
     assert.equal(await member.evaluate("document.documentElement.scrollWidth <= innerWidth"), true)
+    await member.clickAria("Open menu")
+    await member.wait("Boolean(document.querySelector('[role=dialog][data-open] nav'))", "mobile navigation opens")
+    await member.press("Escape")
+    await member.wait("!document.querySelector('[role=dialog][data-open]')", "mobile navigation closes")
     await member.screenshot(process.env.M42_MEMBER_SCREENSHOT)
 
     const outsider = await signIn(actors.outsider)
@@ -184,7 +226,7 @@ try {
     await owner.evaluate("window.dispatchEvent(new Event('visibilitychange'))")
     await owner.wait("location.pathname === '/projects'", "redirect after project deletion")
     await absent(owner, "New owned project")
-    console.log("Projects browser integration passed: roles, filters, duplicate keys, mutations, drag, saved AI, project switching, membership updates, account switch and mobile.")
+    console.log("Projects browser integration passed: roles, mutations, keyboard reorder, shortcuts, external AI prompt, retry, chat persistence, saved summary, project and account switching, and mobile.")
 } finally {
     await Promise.allSettled(pages.map((page) => page.close()))
     browser?.close()

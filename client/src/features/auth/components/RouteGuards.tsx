@@ -31,3 +31,10 @@ function SessionRedirect() {
 
     return <Navigate to={destination} replace />
 }
+
+/* Redirect the root URL based on the current session. */
+export function RootRedirect() {
+    const token = useAuthStore((s) => s.token)
+
+    return <Navigate to={token ? "/projects" : "/login"} replace />
+}

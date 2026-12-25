@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from "react"
+import { lazy, Suspense, useEffect, useRef, useState } from "react"
 import { useMatch } from "react-router"
 import { useProjectPermissions } from "@/features/projects/useProjectPermissions"
+import { Spinner } from "@/components/Spinner"
 import { toast } from "sonner"
 import { useChat } from "@/hooks/useAi"
 import { useActiveSprint, useSprintBoard } from "@/hooks/useSprints"
@@ -10,26 +11,31 @@ import type { ChatMessage } from "@/types/api"
 import { loadChat, saveChat } from "../lib/chatStorage"
 import { buildStandupPrompt } from "../lib/standup"
 import { suggestionsFor } from "../lib/suggestions"
-import { AssistantDrawer } from "./AssistantDrawer"
-import { GenerateTodosDialog } from "./GenerateTodosDialog"
-import { PlanSprintDialog } from "./PlanSprintDialog"
-import { SprintSummaryDialog } from "./SprintSummaryDialog"
+
+const AssistantDrawer = lazy(() => import("./AssistantDrawer").then((module) => ({ default: module.AssistantDrawer })))
+const GenerateTodosDialog = lazy(() => import("./GenerateTodosDialog").then((module) => ({ default: module.GenerateTodosDialog })))
+const PlanSprintDialog = lazy(() => import("./PlanSprintDialog").then((module) => ({ default: module.PlanSprintDialog })))
+const SprintSummaryDialog = lazy(() => import("./SprintSummaryDialog").then((module) => ({ default: module.SprintSummaryDialog })))
 
 export function AiHost() {
     const match = useMatch("/projects/:projectId/*")
     const projectId = match?.params.projectId
     const { can } = useProjectPermissions(projectId)
+    const userId = useAuthStore((state) => state.user?.id)
     if (!projectId || !can("aiChat")) return null
 
     const section = match?.params["*"]?.split("/")[0]
 
-    // key = projectId: switching projects remounts this, so each project loads its own conversation (AI-1).
-    return <AiHostView key={projectId} projectId={projectId} section={section} />
+    // A project or account change starts with that conversation's stored history.
+    return <AiHostView key={JSON.stringify([projectId, userId])} projectId={projectId} userId={userId} section={section} />
 }
 
-function AiHostView({ projectId, section }: { projectId: string; section: string | undefined }) {
+function AiHostView({ projectId, userId, section }: { projectId: string; userId?: string; section?: string }) {
     const { can } = useProjectPermissions(projectId)
     const drawerOpen = useAiUiStore((s) => s.drawerOpen)
+    const [drawerOpened, setDrawerOpened] = useState(false)
+    // Keep the controlled sheet mounted for close transitions and focus restoration.
+    if (drawerOpen && !drawerOpened) setDrawerOpened(true)
     const generateOpen = useAiUiStore((s) => s.generateOpen)
     const planOpen = useAiUiStore((s) => s.planOpen)
     const summaryOpen = useAiUiStore((s) => s.summaryOpen)
@@ -39,13 +45,13 @@ function AiHostView({ projectId, section }: { projectId: string; section: string
     const closeSummary = useAiUiStore((s) => s.closeSummary)
     const closeAll = useAiUiStore((s) => s.closeAll)
 
-    const userId = useAuthStore((state) => state.user?.id)
     const [messages, setMessages] = useState<ChatMessage[]>(() => loadChat(projectId, userId))
     const chat = useChat(projectId)
     const lastStandup = useRef(false)
-    const activeSprint = useActiveSprint(projectId)
+    const sprintSection = section === "board" || section === "sprints"
+    const activeSprint = useActiveSprint(drawerOpen && sprintSection ? projectId : undefined)
     // Same cache as the board page: the stand-up is built from the active sprint's columns.
-    const board = useSprintBoard(projectId, activeSprint.data?.id)
+    const board = useSprintBoard(projectId, drawerOpen && sprintSection && can("aiStandup") ? activeSprint.data?.id : undefined)
 
     useEffect(() => closeAll, [closeAll])
 
@@ -104,26 +110,32 @@ function AiHostView({ projectId, section }: { projectId: string; section: string
         [],
     )
 
+    const loading = <div className="pointer-events-none fixed end-4 top-4 z-50"><Spinner /></div>
+
     return (
         <>
-        <AssistantDrawer
-            open={drawerOpen}
-            onClose={closeDrawer}
-            messages={messages}
-            pending={chat.isPending}
-            error={chat.error}
-            hasActiveSprint={Boolean(activeSprint.data)}
-            standupReady={board.isSuccess}
-            suggestions={suggestionsFor(section)}
-            section={section}
-            onSend={handleSend}
-            onStandup={handleStandup}
-            onRetry={handleRetry}
-            onNewChat={handleNewChat}
-        />
-        {generateOpen && can("aiGenerate") && <GenerateTodosDialog projectId={projectId} onClose={closeGenerate} />}
-        {planOpen && can("aiPlan") && <PlanSprintDialog projectId={projectId} onClose={closePlan} />}
-        {summaryOpen && can("read") && <SprintSummaryDialog projectId={projectId} onClose={closeSummary} />}
+            <Suspense fallback={loading}>
+                {drawerOpened && <AssistantDrawer
+                    open={drawerOpen}
+                    onClose={closeDrawer}
+                    messages={messages}
+                    pending={chat.isPending}
+                    error={chat.error}
+                    hasActiveSprint={Boolean(activeSprint.data)}
+                    standupReady={board.isSuccess}
+                    suggestions={suggestionsFor(section)}
+                    section={section}
+                    onSend={handleSend}
+                    onStandup={handleStandup}
+                    onRetry={handleRetry}
+                    onNewChat={handleNewChat}
+                />}
+            </Suspense>
+            <Suspense fallback={loading}>
+                {generateOpen && can("aiGenerate") && <GenerateTodosDialog projectId={projectId} onClose={closeGenerate} />}
+                {planOpen && can("aiPlan") && <PlanSprintDialog projectId={projectId} onClose={closePlan} />}
+                {summaryOpen && can("read") && <SprintSummaryDialog projectId={projectId} onClose={closeSummary} />}
+            </Suspense>
         </>
     )
 }

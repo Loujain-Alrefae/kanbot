@@ -1,9 +1,10 @@
-import { useEffect } from "react"
+import { lazy, Suspense, useEffect, useState } from "react"
 import { QUICK_CREATE_INPUT_ID } from "@/features/backlog/constants"
 import { useHotkeys } from "@/hooks/useHotkeys"
-import { ShortcutsDialog } from "./ShortcutsDialog"
 import { useShortcutsStore } from "@/store/shortcuts.store"
 
+
+const ShortcutsDialog = lazy(() => import("./ShortcutsDialog").then((module) => ({ default: module.ShortcutsDialog })))
 
 function focus(element: HTMLElement | null): boolean {
     if (!element) return false // not on a page that has it: let the key do its normal thing
@@ -20,6 +21,9 @@ function isTyping(target: EventTarget | null): boolean {
 export function Hotkeys() {
     const helpOpen = useShortcutsStore((s) => s.open)
     const setHelpOpen = useShortcutsStore((s) => s.setOpen)
+
+    const [helpOpened, setHelpOpened] = useState(false)
+    if (helpOpen && !helpOpened) setHelpOpened(true)
 
     useHotkeys({
         c: () => focus(document.getElementById(QUICK_CREATE_INPUT_ID)),
@@ -47,5 +51,9 @@ export function Hotkeys() {
         return () => window.removeEventListener("keydown", onKeyDown)
     }, [])
 
-    return <ShortcutsDialog open={helpOpen} onOpenChange={setHelpOpen} />
+    return helpOpened && (
+        <Suspense fallback={<span role="status" className="sr-only">Loading keyboard shortcuts</span>}>
+            <ShortcutsDialog open={helpOpen} onOpenChange={setHelpOpen} />
+        </Suspense>
+    )
 }
