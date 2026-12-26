@@ -1,3 +1,5 @@
+import { AssigneeEditor } from './Assignee'
+import { useProjectPermissions } from "@/features/projects/useProjectPermissions"
 import { useMemo, useState } from "react"
 import { zodResolver } from "@hookform/resolvers/zod"
 import { Loader2 } from "lucide-react"
@@ -37,7 +39,7 @@ export function TodoDetailsDialog({ projectId, todoId, onClose }: TodoDetailsDia
   const todoQuery = useTodo(todoId, projectId)
 
   // Data first, error second: after a delete the refetch of this todo returns 404, but the data is still here.
-  if (todoQuery.data) {
+  if (todoQuery.data && !todoQuery.isError) {
     return <LoadedTodoDialog key={todoQuery.data.id} todo={todoQuery.data} projectId={projectId} onClose={onClose} />
   }
 
@@ -98,6 +100,7 @@ function LoadedTodoDialog({ todo, projectId, onClose }: LoadedTodoDialogProps) {
 
   const sprints = useSprints(projectId)
   const updateTodo = useUpdateTodo()
+  const { can } = useProjectPermissions(projectId)
   const deleteTodo = useDeleteTodo()
   const [confirmDiscard, setConfirmDiscard] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
@@ -107,6 +110,7 @@ function LoadedTodoDialog({ todo, projectId, onClose }: LoadedTodoDialogProps) {
   // Close first (the drawer is modal too), then hand the todo to the assistant. It sends the SAVED version,
   // which is why the button waits while there are unsaved changes.
   function handleImprove() {
+    if (!can("aiChat")) return
     onClose()
     askAi(buildImprovePrompt(todo))
   }
@@ -178,6 +182,7 @@ function LoadedTodoDialog({ todo, projectId, onClose }: LoadedTodoDialogProps) {
         </DialogHeader>
 
         <ScrollShadow className="px-6 py-5">
+          <AssigneeEditor todo={todo} />
           <TodoDetailsForm
             form={form}
             onSubmit={handleSave}
@@ -191,7 +196,7 @@ function LoadedTodoDialog({ todo, projectId, onClose }: LoadedTodoDialogProps) {
 
         <div className="flex flex-col gap-2 border-t px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:flex-row sm:items-center sm:justify-between sm:gap-3 sm:px-6 sm:py-4">
           <div className="flex items-center gap-2">
-            <Button
+            {can("deleteTodo") && <Button
               type="button"
               variant="destructive"
               className="max-sm:h-11"
@@ -199,15 +204,15 @@ function LoadedTodoDialog({ todo, projectId, onClose }: LoadedTodoDialogProps) {
               disabled={busy}
             >
               Delete
-            </Button>
-            <AiButton
+            </Button>}
+            {can("aiChat") && <AiButton
               className="flex-1 max-sm:h-11 sm:flex-none"
               onClick={handleImprove}
               disabled={busy || isDirty}
               title={isDirty ? "Save or discard your changes first" : undefined}
             >
               Improve with AI
-            </AiButton>
+            </AiButton>}
           </div>
 
           <div className="grid grid-cols-2 gap-2 sm:flex">
@@ -232,7 +237,7 @@ function LoadedTodoDialog({ todo, projectId, onClose }: LoadedTodoDialogProps) {
           onConfirm={onClose}
         />
         <ConfirmDialog
-          open={confirmDelete}
+          open={can("deleteTodo") && confirmDelete}
           onOpenChange={setConfirmDelete}
           title="Delete todo?"
           description={`${todo.key} "${todo.title}" will be permanently deleted. This can't be undone.`}

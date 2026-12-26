@@ -1,3 +1,4 @@
+import { useProjectPermissions } from "@/features/projects/useProjectPermissions"
 import { Controller ,useWatch } from "react-hook-form"
 import type { UseFormReturn } from "react-hook-form"
 import { OptionSelect } from "@/components/OptionSelect"
@@ -65,6 +66,7 @@ export function TodoDetailsForm({
   sprintPlaceholder,
   projectId
 }: TodoDetailsFormProps) {
+  const { can } = useProjectPermissions(projectId)
   const { register, formState } = form
   const { errors } = formState
   const dueDate = form.watch("dueDate")
@@ -107,7 +109,7 @@ export function TodoDetailsForm({
         <SelectField form={form} name="priority" label="Priority" options={PRIORITY_OPTIONS} />
         <SelectField form={form} name="type" label="Type" options={TYPE_OPTIONS} />
         <SelectField form={form} name="storyPoints" label="Story points" options={POINT_SELECT_OPTIONS} />
-          <EstimateSuggestion
+          {can("aiEstimate") && can("editTodo") && <EstimateSuggestion
             projectId={projectId}
             canEstimate={title.trim().length > 0}
             read={() => ({
@@ -116,7 +118,7 @@ export function TodoDetailsForm({
               type: form.getValues("type"),
           })}
           onApply={(points) => form.setValue("storyPoints", String(points), { shouldDirty: true })}
-        />
+        />}
 
         <Controller
           control={form.control}

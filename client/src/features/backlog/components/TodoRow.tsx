@@ -6,6 +6,7 @@ import { PriorityBadge } from "@/features/todos/components/PriorityBadge"
 import { TypeIcon } from "@/features/todos/components/TypeIcon"
 import { cn } from "@/lib/utils"
 import type { Sprint, Todo } from "@/types/api"
+import { AssigneeLabel } from '@/features/todos/components/Assignee'
 import { TodoRowMenu } from "./TodoRowMenu"
 
 interface TodoRowProps {
@@ -59,6 +60,7 @@ export function TodoRow({
             >
                 {todo.title}
             </button>
+            <AssigneeLabel assignee={todo.assignee} />
 
             {/* Wide layout: labels and due date sit right after the title. */}
             <div className="hidden shrink-0 items-center gap-2 @2xl:flex">

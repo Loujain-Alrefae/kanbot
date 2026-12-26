@@ -1,6 +1,9 @@
+import { AssigneeFilter } from '@/features/todos/components/Assignee'
+import { useAuthStore } from '@/store/auth.store'
+import { useProjectPermissions } from "@/features/projects/useProjectPermissions"
 import { useMemo, useState } from "react"
 import type { ReactNode } from "react"
-import { useParams } from "react-router"
+import { useParams, useSearchParams } from "react-router"
 import { ErrorState } from "@/components/ErrorState"
 import { PageHeader } from "@/components/layout/PageHeader"
 import { SprintDialog } from "@/features/sprints/components/SprintDialog"
@@ -29,8 +32,18 @@ export function BacklogPage() {
 }
 
 function BacklogView({ projectId }: { projectId: string }) {
+    const { can } = useProjectPermissions(projectId)
+    const actor = useAuthStore((state) => state.user?.id)
+    const [assignee, setAssignee] = useState('')
     const [filters, setFilters] = useState<FilterState>(EMPTY_FILTERS)
-    const [selectedTodoId, setSelectedTodoId] = useState<string | null>(null)
+    const [searchParams, setSearchParams] = useSearchParams()
+    const selectedTodoId = searchParams.get("task")
+    function setSelectedTodoId(id: string | null) {
+        const next = new URLSearchParams(searchParams)
+        if (id) next.set("task", id)
+        else next.delete("task")
+        setSearchParams(next, { replace: true })
+    }
     // { sprint: null } = creating, { sprint } = editing, null = closed.
     const [sprintDialog, setSprintDialog] = useState<{ sprint: Sprint | null } | null>(null)
     const [startingSprint, setStartingSprint] = useState<Sprint | null>(null)
@@ -41,14 +54,14 @@ function BacklogView({ projectId }: { projectId: string }) {
         () => toApiFilters({ search: debouncedSearch, priority: filters.priority, type: filters.type }),
         [debouncedSearch, filters.priority, filters.type],
     )
-    const filtersActive = hasActiveFilters({ ...filters, search: debouncedSearch })
+    const filtersActive = Boolean(assignee) || hasActiveFilters({ ...filters, search: debouncedSearch })
 
     // Day 4 (drag and drop): disable reordering while `filtersActive` is true, because a filtered list is not
     // the real order, and show the reason ("Clear filters to reorder").
 
     // Three independent queries: they all start together (no waterfall, NFR-6).
     const allTodos = useAllTodos(projectId)
-    const backlog = useBacklogTodos(projectId, apiFilters)
+    const backlog = useBacklogTodos(projectId, { ...apiFilters, assignee: assignee || undefined })
     const sprints = useSprints(projectId)
 
     const plannedSprints = useMemo(() => (sprints.data ?? []).filter((s) => s.status === "planned"), [sprints.data])
@@ -108,7 +121,7 @@ function BacklogView({ projectId }: { projectId: string }) {
             moveTargets={moveTargets}
             onOpenTodo={handleOpenTodo}
             filtersActive={filtersActive}
-            onClearFilters={() => setFilters(EMPTY_FILTERS)}
+            onClearFilters={() => { setFilters(EMPTY_FILTERS); setAssignee('') }}
         />
         )
     }
@@ -133,7 +146,9 @@ function BacklogView({ projectId }: { projectId: string }) {
         <SprintSection
             key={sprint.id}
             sprint={sprint}
-            todos={todosBySprint.get(sprint.id) ?? []}
+            allTodos={todosBySprint.get(sprint.id)}
+            todos={(todosBySprint.get(sprint.id) ?? []).filter((todo) => !assignee ||
+                (assignee === 'unassigned' ? todo.assignee === null : Boolean(todo.assignee && todo.assignee.id === (assignee === 'me' ? actor : assignee))))}
             moveTargets={moveTargets}
             activeSprint={activeSprint}
             onOpenTodo={handleOpenTodo}
@@ -155,6 +170,7 @@ function BacklogView({ projectId }: { projectId: string }) {
             onCreateSprint={() => setSprintDialog({ sprint: null })}
             />
 
+            <AssigneeFilter projectId={projectId} value={assignee} onChange={setAssignee} />
             {sprintSections}
 
             {/* While a new search loads, the previous list stays visible but dimmed. */}
@@ -169,10 +185,10 @@ function BacklogView({ projectId }: { projectId: string }) {
         {selectedTodoId && (
             <TodoDetailsDialog projectId={projectId} todoId={selectedTodoId} onClose={() => setSelectedTodoId(null)} />
         )}
-        {sprintDialog && (
+        {sprintDialog && can("sprint") && (
             <SprintDialog projectId={projectId} sprint={sprintDialog.sprint} onClose={() => setSprintDialog(null)} />
         )}
-        {startingSprint && (
+        {startingSprint && can("sprint") && (
             <StartSprintDialog
                 projectId={projectId}
                 sprint={startingSprint}

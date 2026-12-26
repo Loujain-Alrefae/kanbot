@@ -18,8 +18,8 @@ export const aiApi = {
     status: (signal?: AbortSignal) => api.get<AiStatusResponse>("/ai/status", signal),
 
     /* Stateless: the server remembers nothing, so the conversation is sent every time. */
-    chat: (projectId: string, messages: ChatMessage[]) => {
-        const body: ChatRequest = { messages }
+    chat: (projectId: string, messages: ChatMessage[], operation?: ChatRequest["operation"]) => {
+        const body: ChatRequest = { messages, operation }
         return api.post<ChatResponse>(`/projects/${projectId}/ai/chat`, body, AI_OPTIONS)
     },
 

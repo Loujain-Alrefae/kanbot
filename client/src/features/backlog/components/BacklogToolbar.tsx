@@ -2,6 +2,7 @@ import { Plus, Search, X } from "lucide-react"
 import { OptionSelect } from "@/components/OptionSelect"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import { useProjectPermissions } from "@/features/projects/useProjectPermissions"
 import { AiButton } from "@/features/ai/components/AiButton"
 import { PRIORITY_OPTIONS, TYPE_OPTIONS } from "@/lib/todo"
 import { useAiUiStore } from "@/store/ai-ui.store"
@@ -19,6 +20,7 @@ interface BacklogToolbarProps {
 }
 
 export function BacklogToolbar({ filters, onChange, onClear, onCreateSprint }: BacklogToolbarProps) {
+    const { can } = useProjectPermissions()
     const openGenerate = useAiUiStore((s) => s.openGenerate)
     const openPlan = useAiUiStore((s) => s.openPlan)
 
@@ -66,16 +68,17 @@ export function BacklogToolbar({ filters, onChange, onClear, onCreateSprint }: B
         </div>
 
         <div className="ml-auto flex flex-wrap items-center gap-3">
+            {can("aiGenerate") &&
             <AiButton className="px-2.5" onClick={openGenerate}>
             Generate todos with AI
-            </AiButton>
-            <AiButton className="px-2.5" onClick={openPlan}>
+            </AiButton> }
+            {can("aiPlan") && <AiButton className="px-2.5" onClick={openPlan}>
             Plan sprint with AI
-            </AiButton>
-            <Button type="button" className="px-3" onClick={onCreateSprint}>
+            </AiButton>}
+            {can("sprint") && <Button type="button" className="px-3" onClick={onCreateSprint}>
             <Plus className="size-4" aria-hidden="true" />
             Create sprint
-            </Button>
+            </Button>}
         </div>
         </div>
     )

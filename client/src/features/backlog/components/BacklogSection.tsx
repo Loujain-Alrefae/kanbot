@@ -89,7 +89,7 @@ export function BacklogSection({
                     onOpen={onOpenTodo}
                     dragDisabled={filtersActive}
                     listPosition={filtersActive ? null : { index, count: rows.length }}
-                    onMoveToEdge={dnd.moveToEdge}
+                    onMoveToEdge={filtersActive ? undefined : dnd.moveToEdge}
                     />
                 ))}
                 </ul>

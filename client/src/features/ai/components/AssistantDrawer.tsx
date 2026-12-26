@@ -1,3 +1,4 @@
+import { useProjectPermissions } from "@/features/projects/useProjectPermissions"
 import { MessageSquarePlus, Sparkles } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
@@ -41,6 +42,7 @@ export function AssistantDrawer({
     onRetry,
     onNewChat,
     }: AssistantDrawerProps) {
+    const { can } = useProjectPermissions()
     const canReset = messages.length > 0 || error !== null
     const openGenerate = useAiUiStore((s) => s.openGenerate)
     const openPlan = useAiUiStore((s) => s.openPlan)
@@ -51,9 +53,9 @@ export function AssistantDrawer({
     const onSprintPage = section !== undefined && SPRINT_PAGES.includes(section)
 
     let hint: string | null = null
-    if (onBacklog) hint = "Summarize and stand-up are available on the board and sprints pages."
-    else if (onSprintPage && !hasActiveSprint) hint = "No active sprint. Start one to summarize it or get a stand-up."
-    else if (onSprintPage) hint = "Create todos and Plan sprint are available on the backlog page."
+    if (onBacklog && can("aiStandup")) hint = "Stand-up is available on the board and sprints pages."
+    else if (onSprintPage && !hasActiveSprint) hint = "Daily stand-up needs an active sprint. Saved summaries are available in sprint history."
+    else if (onSprintPage) hint = can("aiPlan") ? "Create todos and Plan sprint are available on the backlog page." : "Create todos is available on the backlog page."
 
     return (
         <Sheet
@@ -75,7 +77,7 @@ export function AssistantDrawer({
             </SheetHeader>
 
             <div className="flex shrink-0 flex-wrap gap-2 border-b px-4 py-3">
-            <Button
+            {can("aiGenerate") && <Button
                 type="button"
                 variant="outline"
                 size="sm"
@@ -84,8 +86,8 @@ export function AssistantDrawer({
                 disabled={!onBacklog}
             >
                 Create todos
-            </Button>
-            <Button
+            </Button>}
+            {can("aiPlan") && <Button
                 type="button"
                 variant="outline"
                 size="sm"
@@ -94,8 +96,8 @@ export function AssistantDrawer({
                 disabled={!onBacklog}
             >
                 Plan sprint
-            </Button>
-            <Button
+            </Button>}
+            {can("read") && onSprintPage && hasActiveSprint && <Button
                 type="button"
                 variant="outline"
                 size="sm"
@@ -103,9 +105,9 @@ export function AssistantDrawer({
                 onClick={openSummary}
                 disabled={!onSprintPage || !hasActiveSprint}
             >
-                Summarize sprint
-            </Button>
-            <Button
+                {can("aiSummary") ? "Summarize sprint" : "View sprint summary"}
+            </Button>}
+            {can("aiStandup") && <Button
                 type="button"
                 variant="outline"
                 size="sm"
@@ -114,7 +116,7 @@ export function AssistantDrawer({
                 disabled={!onSprintPage || !standupReady || pending}
             >
                 Daily stand-up
-            </Button>
+            </Button>}
             {hint && <p className="w-full text-xs text-muted-foreground">{hint}</p>}
             </div>
 

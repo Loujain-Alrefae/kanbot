@@ -7,6 +7,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
+import { ProjectRoleBadge } from "@/features/projects/components/ProjectRoleBadge"
 import { useProjects } from "@/hooks/useProjects"
 import { cn } from "@/lib/utils"
 
@@ -18,7 +19,8 @@ interface ProjectSwitcherProps {
 
 export function ProjectSwitcher({ projectId, collapsed = false, onNavigate }: ProjectSwitcherProps) {
     const navigate = useNavigate()
-    const { data: projects } = useProjects()
+    const { data, isSuccess } = useProjects()
+    const projects = isSuccess ? data : undefined
     const current = projects?.find((p) => p.id === projectId)
 
     const go = (path: string) => {
@@ -61,6 +63,7 @@ export function ProjectSwitcher({ projectId, collapsed = false, onNavigate }: Pr
                 <span className="min-w-0 flex-1 truncate">
                 <span className="font-semibold">{p.key}</span> · {p.name}
                 </span>
+                <ProjectRoleBadge role={p.role} />
                 {p.id === projectId && <Check className="size-4" aria-hidden="true" />}
             </DropdownMenuItem>
             ))}

@@ -16,10 +16,11 @@ type Field = (typeof FIELDS)[number]
 
 interface ProjectFormProps {
     project?: Project
+    canEditKey: boolean
     onDone: () => void
 }
 
-export function ProjectForm({ project, onDone }: ProjectFormProps) {
+export function ProjectForm({ project, canEditKey, onDone }: ProjectFormProps) {
     const navigate = useNavigate()
     const createProject = useCreateProject()
     const updateProject = useUpdateProject()
@@ -62,7 +63,8 @@ export function ProjectForm({ project, onDone }: ProjectFormProps) {
 
     const onSubmit = handleSubmit((values) => {
         setFormError(null)
-        const body = { name: values.name, key: values.key || undefined, description: values.description }
+        const body = { name: values.name, description: values.description,
+            ...(canEditKey && values.key && values.key !== project?.key ? { key: values.key } : {}) }
 
         if (project) {
         updateProject.mutate({ id: project.id, body }, { onSuccess: onDone, onError: handleError })
@@ -99,7 +101,7 @@ export function ProjectForm({ project, onDone }: ProjectFormProps) {
             {errors.name && <p id="project-name-error" className="text-sm text-destructive">{errors.name.message}</p>}
         </div>
 
-        <div className="space-y-2">
+        {canEditKey && <div className="space-y-2">
             <label htmlFor="project-key" className="text-sm font-medium">Key</label>
             <Input
             id="project-key"
@@ -124,7 +126,7 @@ export function ProjectForm({ project, onDone }: ProjectFormProps) {
                 : "2–6 letters, used in todo keys like KAN-12. Leave empty to generate it from the name."}
             </p>
             )}
-        </div>
+        </div>}
 
         <div className="space-y-2">
             <label htmlFor="project-description" className="text-sm font-medium">Description</label>

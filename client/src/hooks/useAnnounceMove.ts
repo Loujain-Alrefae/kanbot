@@ -1,7 +1,10 @@
+import { useQueryClient } from "@tanstack/react-query"
+import { blockedMoveMessage, canMoveBetween, locateInColumns, moveInColumns } from "@/lib/board"
+import { sprintKeys } from "./useSprints"
 import { toast } from "sonner"
-import { todosApi } from "@/api/todos"
-import type { Todo, TodoStatus } from "@/types/api"
-import { useInvalidateWork } from "./useInvalidateWork"
+import { MoveCancelled } from "@/lib/todoMoveQueue"
+import type { SprintBoardResponse, Todo, TodoStatus } from "@/types/api"
+import { useQueuedTodoMove } from "./useOptimisticMove"
 
 /* Where a todo was BEFORE a move. `position` follows the API: the index in that list. */
 export interface MoveOrigin {
@@ -30,21 +33,47 @@ export interface MoveOrigin {
     * can't come back with its key.
     */
     export function useAnnounceMove() {
-    const invalidate = useInvalidateWork()
+    const queryClient = useQueryClient()
+    const queue = useQueuedTodoMove()
 
     return function announceMove(todo: Todo, origin: MoveOrigin, message: string) {
         async function undo() {
+        if (queue.isSynchronizing(todo.id)) {
+            toast.info("Wait for the task to refresh before moving it again.")
+            return
+        }
+        const boardKey = origin.sprintId === undefined && todo.sprintId !== null
+            ? sprintKeys.board(todo.projectId, todo.sprintId)
+            : undefined
+        if (boardKey) {
+            const board = queryClient.getQueryData<SprintBoardResponse>(boardKey)
+            const current = board && locateInColumns(board.columns, todo.id)
+            if (!current) {
+                toast.info("Reopen the sprint board to check the current column.")
+                return
+            }
+            if (!canMoveBetween(current.status, origin.status)) {
+                toast.info(blockedMoveMessage(todo, current.status))
+                return
+            }
+        }
         try {
-            await todosApi.move(todo.id, {
-            ...(origin.sprintId !== undefined && { sprintId: origin.sprintId }),
-            status: origin.status,
-            position: origin.position,
-            })
+            await queue.run<SprintBoardResponse>({
+                id: todo.id,
+                body: {
+                    ...(origin.sprintId !== undefined && { sprintId: origin.sprintId }),
+                    ...(boardKey && { status: origin.status }),
+                    position: origin.position,
+                },
+            }, boardKey && {
+                queryKey: boardKey,
+                apply: (board) => ({ ...board, columns: moveInColumns(board.columns, todo.id, origin.status, origin.position) }),
+            }, todo.projectId)
             toast.success(`${todo.key} moved back`)
         } catch (err) {
-            toast.error("Couldn't undo the move", { description: err instanceof Error ? err.message : undefined })
-        } finally {
-            await invalidate()
+            if (!(err instanceof MoveCancelled)) {
+                toast.error("Couldn't undo the move", { description: err instanceof Error ? err.message : undefined })
+            }
         }
         }
 

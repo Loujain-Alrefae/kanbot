@@ -1,4 +1,4 @@
-import { sumPoints } from "@/lib/todo"
+import { STATUS_LABELS, sumPoints } from "@/lib/todo"
 import { TODO_STATUSES } from "@/types/api"
 import type { SprintBoardResponse, Todo, TodoStatus } from "@/types/api"
 
@@ -98,4 +98,16 @@ export function moveInList(todos: Todo[], todoId: string, toIndex: number): Todo
   const rest = todos.filter((todo) => todo.id !== todoId)
   const index = Math.min(Math.max(toIndex, 0), rest.length)
   return renumber([...rest.slice(0, index), moving, ...rest.slice(index)])
+}
+export function canMoveBetween(from: TodoStatus, to: TodoStatus): boolean {
+    return Math.abs(TODO_STATUSES.indexOf(to) - TODO_STATUSES.indexOf(from)) <= 1
+}
+
+export function allowedTargets(from: TodoStatus): TodoStatus[] {
+    return TODO_STATUSES.filter((status) => status !== from && canMoveBetween(from, status))
+}
+
+export function blockedMoveMessage(todo: Todo, from: TodoStatus): string {
+    const names = allowedTargets(from).map((status) => STATUS_LABELS[status]).join(" or ")
+    return todo.key + " can only move to " + names + "."
 }

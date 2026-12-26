@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { useRequireProjectPermission } from "@/features/projects/useProjectPermissions"
 import { aiApi } from "@/api/ai"
 import type { ChatMessage, GenerateTodosRequest, PlanSprintRequest } from "@/types/api"
 
@@ -30,32 +31,57 @@ export function useAiStatus() {
 /* No onError in any of the hooks below: the screen that calls them shows the error itself, with "Try again". */
 
 export function useChat(projectId: string) {
+    const requirePermission = useRequireProjectPermission(projectId)
     return useMutation({
-        mutationKey: [...AI_MUTATION_KEY, "chat"],
+        mutationKey: [...AI_MUTATION_KEY, projectId, "chat"],
         // Only the most recent messages are sent; the screen still shows the whole conversation.
-        mutationFn: (messages: ChatMessage[]) => aiApi.chat(projectId, messages.slice(-MAX_CHAT_MESSAGES)),
+        mutationFn: async ({ messages, standup }: { messages: ChatMessage[]; standup: boolean }) => {
+            const permission = standup ? "aiStandup" : "aiChat"
+            requirePermission(permission)
+            const result = await aiApi.chat(projectId, messages.slice(-MAX_CHAT_MESSAGES), standup ? "standup" : undefined)
+            requirePermission(permission)
+            return result
+        },
     })
 }
 
 export function useGenerateTodos(projectId: string) {
+    const requirePermission = useRequireProjectPermission(projectId)
     return useMutation({
-        mutationKey: [...AI_MUTATION_KEY, "generate"],
-        mutationFn: (body: GenerateTodosRequest) => aiApi.generateTodos(projectId, body),
+        mutationKey: [...AI_MUTATION_KEY, projectId, "generate"],
+        mutationFn: async (body: GenerateTodosRequest) => {
+            requirePermission("aiGenerate")
+            const response = await aiApi.generateTodos(projectId, body)
+            requirePermission("aiGenerate")
+            return response
+        },
     })
 }
 
 export function usePlanSprint(projectId: string) {
+    const requirePermission = useRequireProjectPermission(projectId)
     return useMutation({
-        mutationKey: [...AI_MUTATION_KEY, "plan"],
-        mutationFn: (body: PlanSprintRequest) => aiApi.planSprint(projectId, body),
+        mutationKey: [...AI_MUTATION_KEY, projectId, "plan"],
+        mutationFn: async (body: PlanSprintRequest) => {
+            requirePermission("aiPlan")
+            const response = await aiApi.planSprint(projectId, body)
+            requirePermission("aiPlan")
+            return response
+        },
     })
 }
 
-export function useSprintSummary() {
+export function useSprintSummary(projectId: string) {
+    const requirePermission = useRequireProjectPermission(projectId)
     const queryClient = useQueryClient()
     return useMutation({
-        mutationKey: [...AI_MUTATION_KEY, "summary"],
-        mutationFn: (sprintId: string) => aiApi.summarize(sprintId),
+        mutationKey: [...AI_MUTATION_KEY, projectId, "summary"],
+        mutationFn: async (sprintId: string) => {
+            requirePermission("aiSummary")
+            const response = await aiApi.summarize(sprintId)
+            requirePermission("aiSummary")
+            return response
+        },
         // The server saved the summary on the sprint: refresh every sprint query so it shows up.
         onSuccess: () => queryClient.invalidateQueries({ queryKey: ["sprints"] }),
     })

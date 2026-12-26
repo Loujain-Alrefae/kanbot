@@ -30,18 +30,19 @@ const LANE_STYLES: Record<TodoStatus, { lane: string; dot: string; bar: string }
 }
 
 interface BoardColumnProps {
+    locked?: boolean
     status: TodoStatus
     todos: Todo[]
     onOpenTodo: (todo: Todo) => void
     onMoveTodo: (todo: Todo, status: TodoStatus) => void
 }
 
-export function BoardColumn({ status, todos, onOpenTodo, onMoveTodo }: BoardColumnProps) {
+export function BoardColumn({ status, todos, onOpenTodo, onMoveTodo, locked }: BoardColumnProps) {
     const headingId = `column-${status}-heading`
     const { lane, dot, bar } = LANE_STYLES[status]
 
     // The whole column is a drop target, so an empty column (or the space under the cards) accepts a card.
-    const { setNodeRef, isOver } = useDroppable({ id: status })
+    const { setNodeRef, isOver } = useDroppable({ id: status, disabled: locked })
 
     return (
         <section
@@ -74,7 +75,7 @@ export function BoardColumn({ status, todos, onOpenTodo, onMoveTodo }: BoardColu
                 ) : (
                     <ul className="space-y-2">
                         {todos.map((todo) => (
-                            <TodoCard key={todo.id} todo={todo} onOpen={onOpenTodo} onMove={onMoveTodo} />
+                            <TodoCard key={todo.id} todo={todo} locked={locked} onOpen={onOpenTodo} onMove={onMoveTodo} />
                         ))}
                     </ul>
                 )}

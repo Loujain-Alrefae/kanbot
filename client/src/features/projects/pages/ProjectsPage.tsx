@@ -1,6 +1,8 @@
-import { useMemo, useState } from "react"
+import { useState } from "react"
+import { Link } from "react-router"
+import { receivedRoute } from "@/features/invitations/link"
 import { FolderPlus, Plus } from "lucide-react"
-import { Button } from "@/components/ui/button"
+import { Button, buttonVariants } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
 import { PageHeader } from "@/components/layout/PageHeader"
@@ -9,11 +11,17 @@ import { ErrorState } from "@/components/ErrorState"
 import { ConfirmDialog } from "@/components/ConfirmDialog"
 import { useDeleteProject, useProjects } from "@/hooks/useProjects"
 import { cn } from "@/lib/utils"
-import type { ProjectWithStats } from "@/types/api"
 import { ProjectCard } from "../components/ProjectCard"
+import { canProject, projectMatches, type ProjectFilter } from "../permissions"
 import { ProjectDialog } from "../components/ProjectDialog"
 
-type DialogState = { mode: "create" } | { mode: "edit"; project: ProjectWithStats } | null
+type DialogState = { mode: "create" } | { mode: "edit"; projectId: string } | null
+
+const projectFilters: { value: ProjectFilter; label: string; empty: string }[] = [
+    { value: "all", label: "All Projects", empty: "No projects yet" },
+    { value: "owned", label: "My Projects", empty: "No projects you own" },
+    { value: "shared", label: "Shared with Me", empty: "No projects shared with you" },
+]
 
 /* The one solid indigo button of the screen: 42px, like the toolbar buttons of the design system. */
 function NewProjectButton({ onClick, className }: { onClick: () => void; className?: string }) {
@@ -30,16 +38,14 @@ export function ProjectsPage() {
     const projects = isError ? undefined : data
     const deleteProject = useDeleteProject()
 
+    const [filter, setFilter] = useState<ProjectFilter>("all")
     const [search, setSearch] = useState("")
     const [dialog, setDialog] = useState<DialogState>(null)
-    const [toDelete, setToDelete] = useState<ProjectWithStats | null>(null)
+    const [toDelete, setToDelete] = useState<string | null>(null)
 
-    // Search is a local filter over the loaded list (name, key, description).
-    const filtered = useMemo(() => {
-        const q = search.trim().toLowerCase()
-        if (!projects || !q) return projects ?? []
-        return projects.filter((p) => [p.name, p.key, p.description].some((v) => v.toLowerCase().includes(q)))
-    }, [projects, search])
+    const filtered = projects?.filter((project) => projectMatches(project, filter, search)) ?? []
+    const editing = dialog?.mode === "edit" ? projects?.find((project) => project.id === dialog.projectId) : undefined
+    const deleting = projects?.find((project) => project.id === toDelete)
 
     const openCreate = () => setDialog({ mode: "create" })
 
@@ -48,7 +54,9 @@ export function ProjectsPage() {
 
     return (
         <>
-        <PageHeader title="Projects" meta={meta} />
+        <PageHeader title="Projects" meta={meta} actions={
+            <Link to={receivedRoute} className={buttonVariants({ variant: "outline" })}>Received Invitations</Link>
+        } />
 
         <div className="space-y-6 p-4 sm:p-6">
             {isPending && (
@@ -61,17 +69,13 @@ export function ProjectsPage() {
 
             {isError && <ErrorState message={error.message} onRetry={() => refetch()} />}
 
-            {projects && projects.length === 0 && (
-            <EmptyState
-                icon={<FolderPlus className="size-6" aria-hidden="true" />}
-                title="No projects yet"
-                description="Create your first project to start planning sprints."
-                action={<NewProjectButton onClick={openCreate} />}
-            />
-            )}
-
-            {projects && projects.length > 0 && (
+            {projects && (
             <>
+                <div role="group" aria-label="Project filters" className="flex flex-wrap gap-2">
+                    {projectFilters.map(({ value, label }) => <Button key={value} type="button" size="sm"
+                        variant={filter === value ? "default" : "outline"} aria-pressed={filter === value}
+                        onClick={() => setFilter(value)}>{label}</Button>)}
+                </div>
                 {/* Search on the left, "New project" on the right, same height. Narrow screens: one under the other, full width. */}
                 <div className="flex flex-wrap items-center justify-between gap-2.5">
                 <Input
@@ -87,17 +91,17 @@ export function ProjectsPage() {
                 </div>
 
                 {filtered.length === 0 ? (
-                <p className="py-10 text-center text-sm text-muted-foreground">
-                    No projects match &ldquo;{search.trim()}&rdquo;.
-                </p>
+                <EmptyState icon={<FolderPlus className="size-6" aria-hidden="true" />}
+                    title={search.trim() ? "No matching projects" : projectFilters.find((item) => item.value === filter)?.empty ?? "No projects"}
+                    description={search.trim() ? "Try a different search." : filter === "shared" ? "Projects you join appear here." : "Create a project to start planning sprints."} />
                 ) : (
                 <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
                     {filtered.map((project) => (
                     <ProjectCard
                         key={project.id}
                         project={project}
-                        onEdit={(p) => setDialog({ mode: "edit", project: p })}
-                        onDelete={setToDelete}
+                        onEdit={(p) => setDialog({ mode: "edit", projectId: p.id })}
+                        onDelete={(p) => setToDelete(p.id)}
                     />
                     ))}
                     <button
@@ -115,19 +119,19 @@ export function ProjectsPage() {
         </div>
 
         <ProjectDialog
-            open={dialog !== null}
+            open={dialog?.mode === "create" || Boolean(editing && canProject(editing.role, "editProject"))}
             onOpenChange={(open) => !open && setDialog(null)}
-            project={dialog?.mode === "edit" ? dialog.project : undefined}
+            project={editing}
         />
 
         <ConfirmDialog
-            open={toDelete !== null}
+            open={Boolean(deleting && canProject(deleting.role, "manageProject"))}
             onOpenChange={(open) => !open && setToDelete(null)}
             title="Delete project?"
-            description={`This will permanently delete “${toDelete?.name ?? ""}” and all of its todos and sprints. This cannot be undone.`}
+            description={`This will permanently delete “${deleting?.name ?? ""}” and all of its todos and sprints. This cannot be undone.`}
             confirmLabel="Delete project"
             loading={deleteProject.isPending}
-            onConfirm={() => toDelete && deleteProject.mutate(toDelete.id, { onSuccess: () => setToDelete(null) })}
+            onConfirm={() => deleting && canProject(deleting.role, "manageProject") && deleteProject.mutate(deleting.id, { onSuccess: () => setToDelete(null) })}
         />
         </>
     )

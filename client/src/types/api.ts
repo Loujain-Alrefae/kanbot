@@ -40,6 +40,12 @@ export interface HealthResponse {
 
 // ───────────────────────────── Auth ─────────────────────────────
 
+export interface UserProfile extends User {
+  jobTitle: string | null;
+  bio: string | null;
+  emailVerified: boolean;
+}
+
 export interface User {
   id: string;
   name: string;
@@ -82,6 +88,30 @@ export interface Project {
 }
 
 /** Project list items and GET /projects/:id include these counters. */
+export type ProjectRole = 'owner' | 'admin' | 'member'
+export type InvitationRole = Exclude<ProjectRole, 'owner'>
+export type InvitationStatus = 'pending' | 'accepted' | 'declined' | 'revoked' | 'expired'
+
+export interface ProjectMemberView {
+  userId: string
+  name: string
+  role: ProjectRole
+  joinedAt: string
+}
+
+export interface ProjectInvitationView {
+  id: string
+  projectId: string
+  email: string
+  role: InvitationRole
+  inviterId: string
+  status: InvitationStatus
+  createdAt: string
+  expiresAt: string
+  resolvedAt: string | null
+}
+export type ProjectListEntry = ProjectWithStats & { role?: ProjectRole }
+
 export interface ProjectWithStats extends Project {
   stats: {
     backlogCount: number; // todos not in any sprint
@@ -115,6 +145,7 @@ export const STORY_POINTS = [1, 2, 3, 5, 8, 13] as const;
 export type StoryPoints = (typeof STORY_POINTS)[number];
 
 export interface Todo {
+  assignee?: { id: string; name: string } | null;
   id: string;
   projectId: string;
   /** null = the todo is in the backlog. */
@@ -180,6 +211,7 @@ export interface TodoListResponse {
 
 /** Query params for GET /projects/:projectId/todos */
 export interface TodoListQuery {
+  assignee?: string;
   /** "backlog" = only todos without a sprint, or a sprint id. Omit for all todos. */
   sprintId?: 'backlog' | string;
   status?: TodoStatus;
@@ -316,6 +348,7 @@ export interface ChatMessage {
 }
 
 export interface ChatRequest {
+  operation?: "estimate" | "standup";
   messages: ChatMessage[]; // 1–30 messages, must end with a "user" message
 }
 

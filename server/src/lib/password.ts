@@ -11,8 +11,9 @@ export async function hashPassword(password: string): Promise<string> {
 }
 
 export async function verifyPassword(password: string, stored: string): Promise<boolean> {
-  const [saltHex, hashHex] = stored.split('.');
-  if (!saltHex || !hashHex) return false;
+  const match = /^([0-9a-f]{32})\.([0-9a-f]{128})$/i.exec(stored);
+  if (!match || match[0] !== stored || !match[1] || !match[2]) return false;
+  const [, saltHex, hashHex] = match;
   const expected = Buffer.from(hashHex, 'hex');
   const actual = await scryptAsync(password, Buffer.from(saltHex, 'hex'), expected.length);
   return timingSafeEqual(expected, actual);

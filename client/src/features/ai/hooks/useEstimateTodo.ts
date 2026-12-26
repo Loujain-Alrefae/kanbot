@@ -1,3 +1,4 @@
+import { useRequireProjectPermission } from "@/features/projects/useProjectPermissions"
 import { useMutation } from "@tanstack/react-query"
 import { aiApi } from "@/api/ai"
 import { AI_MUTATION_KEY } from "@/hooks/useAi"
@@ -13,10 +14,13 @@ export interface Estimate extends ParsedEstimate {
 
 /* Nothing is saved: the result is only a suggestion. Same key family as the other AI calls (the antenna pulses). */
 export function useEstimateTodo(projectId: string) {
+    const requirePermission = useRequireProjectPermission(projectId)
     return useMutation({
-        mutationKey: [...AI_MUTATION_KEY, "estimate"],
+        mutationKey: [...AI_MUTATION_KEY, projectId, "estimate"],
         mutationFn: async (input: EstimateInput): Promise<Estimate> => {
-        const response = await aiApi.chat(projectId, [{ role: "user", content: buildEstimatePrompt(input) }])
+        requirePermission("aiEstimate")
+        const response = await aiApi.chat(projectId, [{ role: "user", content: buildEstimatePrompt(input) }], "estimate")
+        requirePermission("aiEstimate")
         const parsed = parseEstimate(response.message.content)
         if (!parsed) throw new Error("Couldn't read an estimate. Try again.")
         return { ...parsed, source: response.source }

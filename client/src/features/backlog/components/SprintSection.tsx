@@ -1,3 +1,4 @@
+import { useProjectPermissions } from "@/features/projects/useProjectPermissions"
 import { useState } from "react"
 import { ChevronDown } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -10,6 +11,7 @@ import { TodoRow } from "./TodoRow"
 interface SprintSectionProps {
     sprint: Sprint
     todos: Todo[]
+    allTodos?: Todo[]
     moveTargets: Sprint[]
     activeSprint: Sprint | undefined
     onOpenTodo: (todo: Todo) => void
@@ -20,6 +22,7 @@ interface SprintSectionProps {
 export function SprintSection({
     sprint,
     todos,
+    allTodos = todos,
     moveTargets,
     activeSprint,
     onOpenTodo,
@@ -30,6 +33,7 @@ export function SprintSection({
     const headingId = `sprint-${sprint.id}-heading`
     const listId = `sprint-${sprint.id}-list`
     const reasonId = `sprint-${sprint.id}-start-reason`
+    const { can } = useProjectPermissions(sprint.projectId)
     const blocked = activeSprint !== undefined
 
   return (
@@ -62,10 +66,10 @@ export function SprintSection({
             </h2>
 
             <span className="w-full text-[13px] text-muted-foreground @lg:w-auto">
-            {formatDateRange(sprint.startDate, sprint.endDate)} · {summarizeTodos(todos)}
+            {formatDateRange(sprint.startDate, sprint.endDate)} · {summarizeTodos(allTodos)}
             </span>
 
-            <div className="flex w-full flex-wrap items-center gap-2 @lg:ml-auto @lg:w-auto">
+            {can("sprint") && <div className="flex w-full flex-wrap items-center gap-2 @lg:ml-auto @lg:w-auto">
             {blocked && (
                 <span id={reasonId} className="w-full text-xs text-muted-foreground @lg:w-auto">
                 {activeSprint.name} is already active
@@ -93,7 +97,7 @@ export function SprintSection({
             >
                 Start sprint
             </Button>
-            </div>
+            </div>}
         </header>
 
         <div id={listId} hidden={!expanded}>

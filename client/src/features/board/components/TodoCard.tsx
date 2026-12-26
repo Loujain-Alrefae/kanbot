@@ -1,3 +1,4 @@
+import { AssigneeLabel } from '@/features/todos/components/Assignee'
 import { useSortable } from "@dnd-kit/sortable"
 import { CSS } from "@dnd-kit/utilities"
 import { DueDateBadge } from "@/features/todos/components/DueDateBadge"
@@ -9,6 +10,7 @@ import type { Todo, TodoStatus } from "@/types/api"
 import { TodoCardMenu } from "./TodoCardMenu"
 
 interface TodoCardProps {
+    locked?: boolean
     todo: Todo
     onOpen: (todo: Todo) => void
     onMove: (todo: Todo, status: TodoStatus) => void
@@ -20,8 +22,8 @@ interface TodoCardProps {
  * Dragging: pointer listeners on the whole card; no `attributes`, so the card is not a tab stop
  * (keyboard users move cards with the menu).
  */
-export function TodoCard({ todo, onOpen, onMove }: TodoCardProps) {
-    const { setNodeRef, listeners, transform, transition, isDragging } = useSortable({ id: todo.id })
+export function TodoCard({ todo, onOpen, onMove, locked }: TodoCardProps) {
+    const { setNodeRef, listeners, transform, transition, isDragging } = useSortable({ id: todo.id, disabled: locked })
 
     return (
         <li
@@ -37,7 +39,7 @@ export function TodoCard({ todo, onOpen, onMove }: TodoCardProps) {
         <div className="flex min-h-7 items-center justify-between gap-2">
             <span className="text-xs font-medium tabular-nums text-muted-foreground">{todo.key}</span>
             <div className="relative z-10">
-            <TodoCardMenu todo={todo} onMove={onMove} />
+            {!locked && <TodoCardMenu todo={todo} onMove={onMove} />}
             </div>
         </div>
 
@@ -53,6 +55,7 @@ export function TodoCard({ todo, onOpen, onMove }: TodoCardProps) {
             <TypeIcon type={todo.type} />
             <PriorityBadge priority={todo.priority} />
             <DueDateBadge todo={todo} />
+            <AssigneeLabel assignee={todo.assignee} />
             <PointsPill points={todo.storyPoints} className="ml-auto min-w-0 rounded-lg border bg-transparent px-1.5 font-semibold" />
         </div>
         </li>
