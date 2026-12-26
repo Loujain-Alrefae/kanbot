@@ -13,7 +13,7 @@ function secret(value: string | undefined) {
   return decoded;
 }
 
-export function readNeon009RuntimeSettings(settings = process.env) {
+export function readNeon009RuntimeSettings(settings = process.env, now = Date.now()) {
   const origin = settings.NEON_M009_CLIENT_ORIGIN ?? 'http://localhost:5173';
   const port = Number(settings.NEON_M009_HTTP_PORT ?? '4000');
   if (!/^http:\/\/(?:localhost|127\.0\.0\.1):[1-9][0-9]{0,4}$/.test(origin) ||
@@ -31,7 +31,16 @@ export function readNeon009RuntimeSettings(settings = process.env) {
   if (!email || email.provider !== 'mock' || inboxKey.equals(email.encryptionKey) || inboxKey.equals(email.otpKey)) {
     throw new Error('NEON_STAGING_M009_MOCK_EMAIL_REQUIRED');
   }
-  return { origin, port, email, inboxKey };
+  const from = settings.NEON_M009_REMINDERS_FROM;
+  const taskId = settings.NEON_M009_REMINDER_TASK_ID;
+  const utcDay = new Date(now).toISOString().slice(0, 10);
+  const midnight = utcDay + 'T00:00:00Z';
+  if ((from !== undefined || taskId !== undefined) &&
+      (from !== midnight || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(taskId ?? ''))) {
+    throw new Error('NEON_STAGING_M009_REMINDER_SETTINGS');
+  }
+  const reminderTest = from !== undefined && taskId ? { taskId, utcDay, beginning: Date.parse(midnight) } : undefined;
+  return { origin, port, email, inboxKey, reminderTest };
 }
 
 /** Run before importing modules that evaluate the shared application environment. */

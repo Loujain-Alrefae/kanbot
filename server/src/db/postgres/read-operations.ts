@@ -1,5 +1,5 @@
 import type { PoolClient } from 'pg';
-import { invitationDeliveryRow, invitationRow, memberRow } from '../project-team.js';
+import { invitedRole, invitationDeliveryRow, invitationRow, memberRow } from '../project-team.js';
 import { parseRegistrationChallenge } from '../registration-challenge.js';
 import { parseEmailVerification } from '../email-verification.js';
 import type { z } from 'zod';
@@ -58,7 +58,7 @@ export function createPostgresReadTx(client: PoolClient, schema: string, perform
     ...row, next_attempt_at: Number(row.next_attempt_at), expires_at: Number(row.expires_at),
     lease_until: row.lease_until === null ? null : Number(row.lease_until),
   });
-  type Param = string | null;
+  type Param = string | null | readonly string[];
   const owned = <T>(row: z.ZodType<T>) => (value: { owned_project?: unknown }) => ({
     record: row.parse(value), project: projectRow.parse(value.owned_project),
   });
@@ -100,6 +100,27 @@ export function createPostgresReadTx(client: PoolClient, schema: string, perform
     listMemberProjectIds: (id) => ownerMembership
       ? listDecoded(`SELECT project_id FROM ${members} WHERE user_id=$1 AND role <> 'owner'`, id, (row) => String(row.project_id))
       : perform(async () => []),
+    listSharedProjects: (id) => ownerMembership
+      ? listDecoded(`SELECT ${projectColumns}, m.role FROM ${members} m JOIN ${projects} p ON p.id=m.project_id
+          WHERE m.user_id=$1 AND m.role <> 'owner'`, id,
+        row => ({ project: projectRow.parse(row), role: invitedRole.parse(row.role) }))
+      : perform(async () => []),
+    listProjectStats: (ids) => ids.length === 0 ? Promise.resolve([]) : perform(async () => {
+      assertStorageText(ids);
+      const { rows } = await client.query<{ project_id: string; total: string; backlog: string;
+        sprint_id: string | null; sprint_name: string | null }>(`
+        SELECT picked.id AS project_id, coalesce(counts.total,0) AS total, coalesce(counts.backlog,0) AS backlog,
+          s.id AS sprint_id, s.name AS sprint_name
+        FROM unnest($1::text[]) picked(id)
+        LEFT JOIN (
+          SELECT project_id, count(*) AS total, count(*) FILTER (WHERE sprint_id IS NULL) AS backlog
+          FROM ${todos} WHERE project_id=ANY($1::text[]) GROUP BY project_id
+        ) counts ON counts.project_id=picked.id
+        LEFT JOIN ${sprints} s ON s.project_id=picked.id AND s.status='active'`, [ids]);
+      return rows.map(({ project_id, total, backlog, sprint_id, sprint_name }) => ({ projectId: project_id,
+        stats: { totalTodos: Number(total), backlogCount: Number(backlog),
+          activeSprint: sprint_id !== null && sprint_name !== null ? { id: sprint_id, name: sprint_name } : null } }));
+    }),
     findInvitation: (id) => one(`SELECT ${inviteProjection} FROM ${invitations} WHERE id=$1`, [id], decodeInvitation),
     findInvitationByHash: (hash) => one(`SELECT ${inviteProjection} FROM ${invitations} WHERE token_hash=decode($1,'hex')`, [hash], decodeInvitation),
     listProjectInvitations: (id) => listDecoded(`SELECT ${inviteProjection} FROM ${invitations} WHERE project_id=$1 ORDER BY created_at,id`, id, decodeInvitation),
@@ -132,23 +153,24 @@ export function createPostgresReadTx(client: PoolClient, schema: string, perform
       WHERE (delivery_status='pending' AND next_attempt_at <= $1::bigint)
         OR (delivery_status='sending' AND lease_until <= $1::bigint)
       ORDER BY next_attempt_at,notification_id LIMIT 1`,[String(now)],decodeNotificationDelivery),
-    reminderCandidates: (day, previousDay, startDay, limit) => perform(async () => {
+    reminderCandidates: (day, previousDay, startDay, limit, taskId) => perform(async () => {
       const { rows } = await client.query<import('../notifications.js').ReminderCandidate>(`
         SELECT c.* FROM (
           SELECT CASE WHEN t.due_date=$1 THEN 'task_due_soon' ELSE 'task_overdue' END AS type,
             t.project_id AS "projectId", t.id AS "resourceId", t.assignee_id AS "userId", t.due_date AS date
           FROM ${todos} t WHERE t.assignee_id IS NOT NULL AND t.status <> 'done'
-            AND $1 > $3 AND t.due_date IN ($1,$2)
+            AND $1 > $3 AND t.due_date IN ($1,$2) ${taskId === undefined ? '' : 'AND t.id=$5 AND t.due_date=$1'}
           UNION ALL
           SELECT 'sprint_ending_soon', s.project_id, s.id, m.user_id, s.end_date FROM ${sprints} s
           JOIN ${members} m ON m.project_id=s.project_id WHERE $1 > $3 AND s.status='active' AND s.end_date=$1
+            ${taskId === undefined ? '' : 'AND false'}
         ) c WHERE EXISTS (SELECT 1 FROM ${members} m WHERE m.project_id=c."projectId" AND m.user_id=c."userId"
           AND (m.role='owner' OR EXISTS (SELECT 1 FROM ${users} u
             JOIN ${verifications} e ON e.user_id=u.id AND e.email=u.email
             WHERE u.id=m.user_id AND e.verified_at IS NOT NULL)))
           AND NOT EXISTS (SELECT 1 FROM "${schema}".notifications n WHERE n.user_id=c."userId"
           AND n.type=c.type AND n.event_key=c."resourceId" || ':' || c.date)
-        LIMIT $4`, [day, previousDay, startDay, limit]);
+        LIMIT $4`, taskId === undefined ? [day, previousDay, startDay, limit] : [day, previousDay, startDay, limit, taskId]);
       return rows;
     }),
     listNotifications: (userId, page) => perform(async () => {
@@ -211,6 +233,15 @@ export function createPostgresReadTx(client: PoolClient, schema: string, perform
       return many(`SELECT ${taskColumns} FROM ${todos} t WHERE t.project_id = $1${filter} ORDER BY t.insertion_ordinal`,
         typeof sprintId === 'string' ? [projectId, sprintId] : [projectId], todoRow);
     },
+    listAssigneeIdentities: (ids) => ids.length === 0 ? Promise.resolve([]) : perform(async () => {
+      assertStorageText(ids);
+      const { rows } = await client.query<{ id: string; name: string }>(
+        `SELECT id, name FROM ${users} WHERE id=ANY($1::text[])`, [ids]);
+      return rows;
+    }),
+    listSprintTodos: (projectId, sprintIds) => sprintIds.length === 0 ? Promise.resolve([]) :
+      many(`SELECT ${taskColumns} FROM ${todos} t WHERE t.project_id=$1 AND t.sprint_id=ANY($2::text[])
+        ORDER BY t.insertion_ordinal`, [projectId, sprintIds], todoRow),
     listOrderedTodos: (projectId, sprintId, options) => {
       const params: Param[] = [projectId];
       let filter = sprintId === null ? 't.sprint_id IS NULL' : `t.sprint_id = $${params.push(sprintId)}`;

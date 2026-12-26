@@ -41,7 +41,7 @@ export function createPostgresPool(
   config: PostgresConfig,
   onIdleError: (error: Error) => void = (error) => { console.error(error.message); },
 ): Pool {
-  const { ssl, requireChannelBinding, connectionTimeoutMillis = 3_000, ...connection } = config;
+  const { ssl, sslCa, requireChannelBinding, connectionTimeoutMillis = 3_000, ...connection } = config;
   if (!Number.isInteger(connectionTimeoutMillis) || connectionTimeoutMillis < 1 ||
       connectionTimeoutMillis > maxPostgresConnectionTimeoutMillis) {
     throw new Error('PostgreSQL connection timeout must be a positive integer no greater than 30000 ms.');
@@ -52,6 +52,7 @@ export function createPostgresPool(
     ssl: ssl ? {
       rejectUnauthorized: true,
       checkServerIdentity: (_hostname, certificate) => checkServerIdentity(connection.host, certificate),
+      ...(sslCa && { ca: sslCa }),
     } : false,
     ...(requireChannelBinding && {
       enableChannelBinding: true,
@@ -62,6 +63,12 @@ export function createPostgresPool(
     connectionTimeoutMillis,
     idleTimeoutMillis: 10_000,
     options: '-c search_path=pg_catalog -c statement_timeout=15000 -c lock_timeout=10000',
+  });
+  pool.on('connect', (client) => {
+    // pg-pool removes its idle error listener during checkout. pg marks a
+    // failed client unusable and rejects pending queries before emitting error.
+    // Keep the event handled until the pool can discard the client on release.
+    client.on('error', () => {});
   });
   pool.on('error', (error) => onIdleError(new PostgresConnectionError('An idle PostgreSQL connection failed', error)));
   return pool;

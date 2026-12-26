@@ -55,6 +55,16 @@ export async function todoWithAssignee(tx: ReadTx, task: Snapshot<TodoRecord>): 
   return { ...toTodo(task), assignee: user ? { id: user.id, name: user.name } : null };
 }
 
+export async function todosWithAssignees(tx: ReadTx, tasks: Snapshot<TodoRecord[]>): Promise<Todo[]> {
+  const ids = [...new Set(tasks.flatMap(task => task.assigneeId == null ? [] : [task.assigneeId]))];
+  const users = ids.length ? await tx.listAssigneeIdentities(ids) : [];
+  const byId = new Map(users.map(user => [user.id, user]));
+  return tasks.map(task => ({
+    ...toTodo(task),
+    assignee: task.assigneeId == null ? null : byId.get(task.assigneeId) ?? null,
+  }));
+}
+
 export const toSprint = (s: Snapshot<SprintRecord>, todos: Snapshot<TodoRecord[]>): Sprint => ({
   id: s.id,
   projectId: s.projectId,

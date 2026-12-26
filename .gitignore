@@ -24,3 +24,9 @@ http-*.json
 # Local backups and UI test screenshots
 /backups/
 /client/screenshots/
+
+# Neon M009 generated test reports and checkpoints
+/m009-audit-*.json
+/m009-reminder-*.json
+/m009-benchmark*.jsonl
+/m009-integration*.jsonl

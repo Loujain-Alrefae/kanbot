@@ -77,6 +77,28 @@ function readOperations(data: Data, perform: Perform): ReadTx {
     findProjectMember: (projectId, userId) => read([projectId, userId], () => members(data).find((row) => row.projectId === projectId && row.userId === userId)),
     listProjectMembers: (projectId) => read(projectId, () => members(data).filter((row) => row.projectId === projectId)),
     listMemberProjectIds: (userId) => read(userId, () => members(data).filter((row) => row.userId === userId && row.role !== 'owner').map((row) => row.projectId)),
+    listSharedProjects: (userId) => read(userId, () => {
+      const byId = new Map(data.projects.map(project => [project.id, project]));
+      return members(data).flatMap(({ userId: memberId, projectId, role }) => {
+        const project = byId.get(projectId);
+        return memberId === userId && project && role !== 'owner' ? [{ project, role }] : [];
+      });
+    }),
+    listProjectStats: (ids) => read(ids, () => {
+      const byId = new Map(ids.map(projectId => [projectId, { backlogCount: 0, totalTodos: 0,
+        activeSprint: null as { id: string; name: string } | null }]));
+      for (const task of data.todos) {
+        const stats = byId.get(task.projectId);
+        if (!stats) continue;
+        stats.totalTodos++;
+        if (task.sprintId === null) stats.backlogCount++;
+      }
+      for (const sprint of data.sprints) {
+        const stats = byId.get(sprint.projectId);
+        if (stats && !stats.activeSprint && sprint.status === 'active') stats.activeSprint = { id: sprint.id, name: sprint.name };
+      }
+      return [...byId].map(([projectId, stats]) => ({ projectId, stats }));
+    }),
     findInvitation: (id) => read(id, () => data.projectInvitations?.find((row) => row.id === id)),
     findInvitationByHash: (hash) => read(hash, () => data.projectInvitations?.find((row) => row.tokenHash === hash)),
     listProjectInvitations: (id) => read(id, () => (data.projectInvitations ?? []).filter((row) => row.projectId === id)),
@@ -94,7 +116,7 @@ function readOperations(data: Data, perform: Perform): ReadTx {
        row.delivery_status === 'sending' && (row.lease_until ?? Infinity) <= now) &&
       data.notifications?.some((event) => event.id === row.notification_id &&
         data.projects.some((project) => project.id === event.project_id)))),
-    reminderCandidates: (day, previousDay, startDay, limit) => read([day, previousDay, startDay, limit], () => {
+    reminderCandidates: (day, previousDay, startDay, limit, taskId) => read([day, previousDay, startDay, limit, taskId], () => {
       const queued = new Set((data.notifications ?? []).map((r) => JSON.stringify([r.user_id, r.type, r.event_key])));
       const candidates: ReminderCandidate[] = [];
       const accounts = new Map(data.users.map(({ id, email }) => [id, email]));
@@ -108,14 +130,16 @@ function readOperations(data: Data, perform: Perform): ReadTx {
       };
       const offsets = reminderOffsets.get(data) ?? { task: 0, sprint: 0 };
       reminderOffsets.set(data, offsets);
-      for (let scanned = 0; scanned < Math.min(256, data.todos.length) && candidates.length < limit; scanned++) {
-        const task = data.todos[offsets.task++ % data.todos.length]!;
+      const tasks = taskId === undefined ? data.todos : data.todos.filter(task => task.id === taskId);
+      for (let scanned = 0; scanned < Math.min(256, tasks.length) && candidates.length < limit; scanned++) {
+        const index = taskId === undefined ? offsets.task++ % tasks.length : scanned;
+        const task = tasks[index]!;
         if (!task.assigneeId || !task.dueDate || task.status === 'done') continue;
         const type = task.dueDate === day && day > startDay ? 'task_due_soon'
           : task.dueDate === previousDay && day > startDay ? 'task_overdue' : undefined;
         if (type) add({ type, userId: task.assigneeId, projectId: task.projectId, resourceId: task.id, date: task.dueDate });
       }
-      if (day > startDay && candidates.length < limit) {
+      if (taskId === undefined && day > startDay && candidates.length < limit) {
         for (let scanned = 0; scanned < Math.min(128, data.sprints.length) && candidates.length < limit; scanned++) {
           const sprint = data.sprints[offsets.sprint++ % data.sprints.length]!;
           if (sprint.status !== 'active' || sprint.endDate !== day) continue;
@@ -137,6 +161,10 @@ function readOperations(data: Data, perform: Perform): ReadTx {
       ? data.notificationPreferences![userId]! : defaultPreferences),
     findDueEmailVerification: (now) => read(now, () => data.emailVerifications?.find((row) => emailWorkDue(row, now))),
     findUserById: (id) => read(id, () => data.users.find((user) => user.id === id)),
+    listAssigneeIdentities: (ids) => read(ids, () => {
+      const selected = new Set(ids);
+      return data.users.filter(user => selected.has(user.id)).map(({ id, name }) => ({ id, name }));
+    }),
     findUserByEmail: (email) => read(email, () => data.users.find((user) => user.email === email)),
     findOwnedProject: (ownerId, id) => read([ownerId, id], () => ownedProject(ownerId, id)),
     findProjectByKey: (ownerId, key) => read([ownerId, key], () => data.projects.find((p) => p.userId === ownerId && p.key === key)),
@@ -160,6 +188,10 @@ function readOperations(data: Data, perform: Perform): ReadTx {
     findActiveSprint: (projectId) => read(projectId, () => data.sprints.find((s) => s.projectId === projectId && s.status === 'active')),
     listProjectTodos: (projectId, sprintId) => read([projectId, sprintId], () => data.todos.filter((t) =>
       t.projectId === projectId && (sprintId === undefined || t.sprintId === sprintId))),
+    listSprintTodos: (projectId, sprintIds) => read([projectId, sprintIds], () => {
+      const selected = new Set(sprintIds);
+      return data.todos.filter(t => t.projectId === projectId && t.sprintId !== null && selected.has(t.sprintId));
+    }),
     listOrderedTodos: (projectId, sprintId, options) => read([projectId, sprintId, options], () => data.todos.filter((t) =>
       t.projectId === projectId && t.sprintId === sprintId && t.id !== options?.exceptId &&
       (sprintId === null || options?.status === undefined || t.status === options.status))

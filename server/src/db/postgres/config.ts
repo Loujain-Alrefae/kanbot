@@ -14,6 +14,7 @@ export interface PostgresConfig {
   readonly user: string;
   readonly password: string;
   readonly ssl?: boolean;
+  readonly sslCa?: string[];
   readonly requireChannelBinding?: boolean;
   readonly connectionTimeoutMillis?: number;
 }

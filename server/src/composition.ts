@@ -205,8 +205,23 @@ export async function prepareNeon009Application(): Promise<ApplicationResources>
     });
     const mock = new MockEmailProvider();
     const storage = createPostgresStorage(pool, target.schema, { ownerMembership: true, userProfile: true, taskAssignment: true });
+    const reminder = settings.reminderTest;
+    if (reminder) {
+      const fixture = await storage.read(async tx => {
+        const projectId = await tx.findTodoProject(reminder.taskId);
+        if (!projectId) return false;
+        const project = await tx.findProject(projectId);
+        const task = await tx.findTodoInProject(projectId, reminder.taskId);
+        const owner = project && await tx.findUserById(project.userId);
+        const run = project?.name.match(/^M009 reminder ([a-f0-9]{20})$/)?.[1];
+        return !!run && owner?.email === 'm009-' + run + '-reminder-owner@example.test' &&
+          task?.title === project?.name + ' task' && (task.assigneeId == null || task.assigneeId === owner.id) &&
+          task.dueDate === reminder.utcDay && task.status !== 'done';
+      });
+      if (!fixture) throw new Error('NEON_STAGING_M009_REMINDER_FIXTURE');
+    }
     const resources = applicationResources(storage, { host: '127.0.0.1', port: settings.port },
-      settings.email, mock, true, true, true, Date.now(), true);
+      settings.email, mock, true, true, true, reminder?.beginning ?? Date.now(), true, reminder);
     return {
       ...resources,
       async createApp() {
@@ -239,8 +254,9 @@ async function prepareMigrationReader(connection: PostgresConfig, { schema, host
 }
 
 function applicationResources(storage: Storage, listen: ApplicationResources['listen'],
-  email?: EmailConfig, providerOverride?: EmailProvider, teamsEnabled = false, userProfile = false, taskAssignment = false, reminderFrom = Date.now(), sanitizeErrors = false): ApplicationResources {
-  const reminders = taskAssignment ? new ReminderWorker(storage, reminderFrom) : undefined;
+  email?: EmailConfig, providerOverride?: EmailProvider, teamsEnabled = false, userProfile = false, taskAssignment = false, reminderFrom = Date.now(), sanitizeErrors = false,
+  reminderTest?: { taskId: string; utcDay: string }): ApplicationResources {
+  const reminders = taskAssignment ? new ReminderWorker(storage, reminderFrom, Date.now, reminderTest) : undefined;
   const emailService = email && new EmailService(providerOverride ??
     (email.emailJs ? new EmailJsProvider(email.emailJs) :
       email.provider === 'mock' ? new MockEmailProvider() : new BrevoEmailProvider(email.apiKey)), email.timeoutMs);

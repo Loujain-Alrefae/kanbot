@@ -1,13 +1,17 @@
 ﻿import assert from 'node:assert/strict';
 import { once } from 'node:events';
+import { mkdtemp, rm, rmdir, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { Socket } from 'node:net';
-import { TLSSocket } from 'node:tls';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { rootCertificates, TLSSocket, type PeerCertificate } from 'node:tls';
 import { test } from 'node:test';
 import { Pool } from 'pg';
 import { assertNeon009Manifest, provisionNeon009WithPool } from '../db/postgres/neon-staging-009.js';
 import { isolateNeon009Process, readNeon009RuntimeSettings, withNeon009Inbox } from '../db/postgres/neon-staging-009-runtime.js';
 import { readNeonStagingTarget } from '../db/postgres/neon-staging.js';
+import { createPostgresPool } from '../db/postgres/pool.js';
 import { migrationCatalogDigest, readUpgradeManifest } from '../db/postgres/upgrade009.js';
 import { MockEmailProvider } from '../email/provider.js';
 
@@ -21,6 +25,47 @@ const environment = {
   NEON_M009_MIGRATOR_URL: base + tls,
 };
 const target = readNeonStagingTarget('migrator', environment, 9);
+
+test('Migration 009 scopes explicit CA trust to its pool and verifies the approved hostname', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'kanbot-m009-ca-'));
+  const bundle = join(directory, 'ca bundle.pem');
+  try {
+    const pem = rootCertificates[0]!;
+    await writeFile(bundle, pem);
+    const staged = readNeonStagingTarget('migrator', { ...environment, NEON_M009_CA_BUNDLE: bundle }, 9);
+    const defaultTrust = readNeonStagingTarget('migrator', { ...environment, PGSSLROOTCERT: 'system' }, 9);
+    assert.equal(defaultTrust.connection.sslCa, undefined);
+    const pool = createPostgresPool(staged.connection);
+    try {
+      const ssl = pool.options.ssl;
+      assert.ok(ssl && typeof ssl === 'object' && ssl.checkServerIdentity);
+      assert.deepEqual(ssl.ca, [pem]);
+      assert.equal(ssl.rejectUnauthorized, true);
+      const certificate = (name: string) => ({ subjectaltname: 'DNS:' + name } as PeerCertificate);
+      assert.equal(ssl.checkServerIdentity(production, certificate(host)), undefined);
+      const mismatch = ssl.checkServerIdentity(host, certificate(production));
+      assert.match(mismatch?.message ?? '', /does not match certificate/);
+      assert.equal(pool.options.enableChannelBinding, true);
+    } finally { await pool.end(); }
+    const legacy = readNeonStagingTarget('migrator', {
+      NEON_STAGING_HOST: host, NEON_PRODUCTION_HOST: production,
+      NEON_STAGING_SCHEMA: 'kanbot_p1_' + 'a'.repeat(32),
+      NEON_STAGING_MIGRATOR_URL: (base + tls).replace('kanbot_m009_migrator', 'kanbot_p1_migrator').replace('/kanbot_m009', '/kanbot'),
+      NEON_M009_CA_BUNDLE: bundle,
+    });
+    assert.equal(legacy.connection.sslCa, undefined);
+    for (const invalid of ['', directory, join(directory, 'missing.pem')]) {
+      assert.throws(() => readNeonStagingTarget('migrator', { ...environment, NEON_M009_CA_BUNDLE: invalid }, 9),
+        { message: 'NEON_STAGING_M009_CA_BUNDLE' });
+    }
+    await writeFile(bundle, '-----BEGIN CERTIFICATE-----\ninvalid\n-----END CERTIFICATE-----');
+    assert.throws(() => readNeonStagingTarget('migrator', { ...environment, NEON_M009_CA_BUNDLE: bundle }, 9),
+      { message: 'NEON_STAGING_M009_CA_BUNDLE' });
+  } finally {
+    await rm(bundle, { force: true });
+    await rmdir(directory);
+  }
+});
 
 test('Migration 009 requires its own direct hostname, identity, TLS and channel binding', () => {
   assert.equal(target.profile, 9);
@@ -184,4 +229,26 @@ test('guarded composition closes its pool when full PostgreSQL readiness fails',
     ['BEGIN', 'SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY', 'ROLLBACK']);
   assert.deepEqual(release.mock.calls[0]?.arguments, [true]);
   assert.equal(end.mock.callCount(), 1);
+});
+
+test('M009 reminder override requires current UTC midnight and one fixture task', () => {
+  const settings = { NEON_M009_OUTBOX_KEY: key(1), NEON_M009_OTP_KEY: key(2), NEON_M009_INBOX_KEY: key(3) };
+  const now = Date.parse('2026-12-26T14:00:00Z');
+  const from = '2026-12-26T00:00:00Z';
+  const taskId = 'c0ffee00-abcd-4123-a123-123456789012';
+  assert.equal(readNeon009RuntimeSettings(settings, now).reminderTest, undefined);
+  const input = { ...settings, TASK_REMINDERS_FROM: 'ignored', NEON_M009_REMINDERS_FROM: from,
+    NEON_M009_REMINDER_TASK_ID: taskId };
+  isolateNeon009Process(input, 'http://localhost:5173');
+  assert.equal('TASK_REMINDERS_FROM' in input, false);
+  assert.deepEqual(readNeon009RuntimeSettings(input, now).reminderTest,
+    { utcDay: '2026-12-26', beginning: Date.parse(from), taskId });
+  for (const bad of ['', '2026-12-25T00:00:00Z', '2026-12-27T00:00:00Z', '2026-12-26T01:00:00Z', '2026-12-26']) {
+    assert.throws(() => readNeon009RuntimeSettings({ ...input, NEON_M009_REMINDERS_FROM: bad }, now),
+      /NEON_STAGING_M009_REMINDER_SETTINGS/);
+  }
+  assert.throws(() => readNeon009RuntimeSettings({ ...input, NEON_M009_REMINDER_TASK_ID: undefined }, now),
+    /NEON_STAGING_M009_REMINDER_SETTINGS/);
+  assert.throws(() => readNeon009RuntimeSettings({ ...input, NEON_M009_REMINDERS_FROM: undefined }, now),
+    /NEON_STAGING_M009_REMINDER_SETTINGS/);
 });

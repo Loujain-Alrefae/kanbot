@@ -1,3 +1,5 @@
+import { X509Certificate } from 'node:crypto';
+import { readFileSync, statSync } from 'node:fs';
 import { TLSSocket } from 'node:tls';
 import type { PoolClient } from 'pg';
 import { maxPostgresConnectionTimeoutMillis, readRuntimePostgresConfig, type PostgresConfig } from './config.js';
@@ -22,6 +24,17 @@ export interface NeonStagingTarget {
 
 function stagingError(code: string) { return new Error('NEON_STAGING_' + code); }
 
+function readNeon009CaBundle(path: string): string[] {
+  try {
+    if (!statSync(path).isFile()) throw new Error();
+    const certificates = readFileSync(path, 'utf8').match(/-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----/g);
+    if (!certificates?.length || certificates.some((pem) => !new X509Certificate(pem).ca)) throw new Error();
+    return certificates;
+  } catch {
+    throw stagingError('M009_CA_BUNDLE');
+  }
+}
+
 export function readNeonStagingTarget(role: Role, env = process.env, profile?: 9): NeonStagingTarget {
   const prefix = profile === 9 ? 'NEON_M009' : 'NEON_STAGING';
   const host = env[prefix + '_HOST'];
@@ -45,7 +58,10 @@ export function readNeonStagingTarget(role: Role, env = process.env, profile?: 9
       (configuredTimeout !== undefined && configuredTimeout !== String(seconds))) {
     throw stagingError('INVALID_CONNECTION_TIMEOUT');
   }
-  return { connection: { ...connection, connectionTimeoutMillis }, schema, role, ...(profile === 9 && { profile }) };
+  const caBundle = profile === 9 ? env.NEON_M009_CA_BUNDLE : undefined;
+  const sslCa = caBundle === undefined ? undefined : readNeon009CaBundle(caBundle);
+  return { connection: { ...connection, connectionTimeoutMillis, ...(sslCa && { sslCa }) }, schema, role,
+    ...(profile === 9 && { profile }) };
 }
 
 export async function assertNeonStagingIdentity(client: PoolClient, target: NeonStagingTarget) {

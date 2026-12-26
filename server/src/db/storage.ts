@@ -3,6 +3,7 @@ import type { RegistrationChallengeRow } from './registration-challenge.js';
 import type { EmailVerificationRow } from './email-verification.js';
 
 import type { InvitationDelivery, InvitationResolution, InvitedRole, ProjectInvitation, ProjectMember } from './project-team.js';
+import type { ProjectWithStats } from '../types/api.js';
 
 import type { Notification, NotificationPage, NotificationPreferences, ReminderCandidate, NotificationDelivery } from "./notifications.js";
 
@@ -30,7 +31,7 @@ export interface ReadTx {
   findNotification(id: string): Promise<Notification | undefined>;
   findNotificationDelivery(id: string): Promise<NotificationDelivery | undefined>;
   dueNotificationDelivery(now: number): Promise<NotificationDelivery | undefined>;
-  reminderCandidates(day: string, previousDay: string, startDay: string, limit: number): Promise<ReminderCandidate[]>;
+  reminderCandidates(day: string, previousDay: string, startDay: string, limit: number, taskId?: string): Promise<ReminderCandidate[]>;
   listNotifications(userId: string, page: NotificationPage): Promise<Notification[]>;
   unreadNotifications(userId: string, now: number): Promise<number>;
   notificationPreferences(userId: string): Promise<NotificationPreferences>;
@@ -52,10 +53,13 @@ export interface ReadTx {
   findEmailVerification(userId: string): Promise<EmailVerificationRow | undefined>;
   findDueEmailVerification(now: number): Promise<EmailVerificationRow | undefined>;
   findUserById(id: string): Promise<Snapshot<UserRecord> | undefined>;
+  listAssigneeIdentities(ids: readonly string[]): Promise<Snapshot<Pick<UserRecord, 'id' | 'name'>[]>>;
   findUserByEmail(email: string): Promise<Snapshot<UserRecord> | undefined>;
   findOwnedProject(ownerId: string, projectId: string): Promise<Snapshot<ProjectRecord> | undefined>;
   findProjectByKey(ownerId: string, key: string): Promise<Snapshot<ProjectRecord> | undefined>;
   listOwnedProjects(ownerId: string): Promise<Snapshot<ProjectRecord[]>>;
+  listSharedProjects(userId: string): Promise<Snapshot<{ project: ProjectRecord; role: InvitedRole }[]>>;
+  listProjectStats(ids: readonly string[]): Promise<{ projectId: string; stats: ProjectWithStats['stats'] }[]>;
   findOwnedSprint(ownerId: string, id: string): Promise<Snapshot<{ sprint: SprintRecord; project: ProjectRecord }> | undefined>;
   findOwnedTodo(ownerId: string, id: string): Promise<Snapshot<{ todo: TodoRecord; project: ProjectRecord }> | undefined>;
   findSprintInProject(projectId: string, id: string): Promise<Snapshot<SprintRecord> | undefined>;
@@ -64,6 +68,7 @@ export interface ReadTx {
   findActiveSprint(projectId: string): Promise<Snapshot<SprintRecord> | undefined>;
   /** Omitted sprint selects the entire project; null selects the backlog. */
   listProjectTodos(projectId: string, sprintId?: string | null): Promise<Snapshot<TodoRecord[]>>;
+  listSprintTodos(projectId: string, sprintIds: readonly string[]): Promise<Snapshot<TodoRecord[]>>;
   /** Backlog ordering ignores status. Sprint ordering can be limited to a column. */
   listOrderedTodos(projectId: string, sprintId: string | null, options?: TodoOrderOptions): Promise<Snapshot<TodoRecord[]>>;
 }

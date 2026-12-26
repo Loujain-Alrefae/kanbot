@@ -3,7 +3,7 @@ import { z } from 'zod';
 import type { Storage } from '../db/storage.js';
 import { currentUser } from '../middleware/auth.js';
 import { parse } from '../middleware/validate.js';
-import { todoWithAssignee } from '../services/board-views.js';
+import { todosWithAssignees, todoWithAssignee } from '../services/board-views.js';
 import { trackHandler } from '../request-work.js';
 import {
   readAccessibleProject,
@@ -12,8 +12,8 @@ import {
   readProjectWithStats,
   readSprintWithStats,
 } from '../services/board-read.service.js';
-import { projectRoleFor } from '../services/project-authorization.js';
-import { byOrder, toSprint, toTodo } from '../services/board-views.js';
+import { verifiedEmail } from '../services/project-authorization.js';
+import { byOrder, toProject, toSprint, toTodo } from '../services/board-views.js';
 import { TODO_STATUSES, type ProjectListResponse, type SprintBoardResponse, type SprintListResponse, type Todo, type TodoListResponse, type TodoStatus } from '../types/api.js';
 import { priority, status, todoType } from './schemas.js';
 
@@ -39,15 +39,13 @@ export function createBoardReadRouter(storage: Storage, taskAssignment = false) 
     const actorId = currentUser(req).id;
     const projects = await storage.read(async (tx) => {
       const owned = await tx.listOwnedProjects(actorId);
-      const views = [];
-      for (const project of owned) views.push({ ...await readProjectWithStats(tx, project), role: 'owner' as const });
-      for (const id of await tx.listMemberProjectIds(actorId)) {
-        const role = await projectRoleFor(tx, actorId, id);
-        if (!role) continue;
-        const project = await tx.findProject(id);
-        if (project) views.push({ ...await readProjectWithStats(tx, project), role });
-      }
-      return views.sort((left, right) => right.updatedAt.localeCompare(left.updatedAt));
+      const shared = await tx.listSharedProjects(actorId);
+      const visible = owned.map(project => ({ project, role: 'owner' as const }));
+      const entries = shared.length && await verifiedEmail(tx, actorId) ? [...visible, ...shared] : visible;
+      const stats = new Map((await tx.listProjectStats(entries.map(({ project }) => project.id)))
+        .map(row => [row.projectId, row.stats]));
+      return entries.map(({ project, role }) => ({ ...toProject(project), role, stats: stats.get(project.id)! }))
+        .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt));
     });
     res.json({ projects } satisfies ProjectListResponse);
   }));
@@ -64,9 +62,16 @@ export function createBoardReadRouter(storage: Storage, taskAssignment = false) 
     const sprints = await storage.read(async (tx) => {
       const project = await readAccessibleProject(tx, actorId, req.params.projectId);
       const rows = await tx.listProjectSprints(project.id);
-      const views = [];
-      for (const sprint of rows) views.push(await readSprintWithStats(tx, sprint));
-      return views;
+      if (!rows.length) return [];
+      const tasks = await tx.listSprintTodos(project.id, rows.map(sprint => sprint.id));
+      const bySprint = new Map<string, (typeof tasks)[number][]>();
+      for (const task of tasks) {
+        if (task.sprintId === null) continue;
+        const group = bySprint.get(task.sprintId) ?? [];
+        group.push(task);
+        bySprint.set(task.sprintId, group);
+      }
+      return rows.map(sprint => toSprint(sprint, bySprint.get(sprint.id) ?? []));
     });
     res.json({ sprints } satisfies SprintListResponse);
   }));
@@ -85,9 +90,9 @@ export function createBoardReadRouter(storage: Storage, taskAssignment = false) 
       const todos = await tx.listOrderedTodos(sprint.projectId, sprint.id);
       const columns = Object.fromEntries(TODO_STATUSES.map((s) => [s, [] as Todo[]])) as Record<TodoStatus, Todo[]>;
       const filter = parse(assigneeFilter, req.query.assignee);
-      for (const todo of todos) {
-        if (matches(todo.assigneeId, filter, actorId)) columns[todo.status].push(taskAssignment ? await todoWithAssignee(tx, todo) : toTodo(todo));
-      }
+      const filtered = todos.filter(todo => matches(todo.assigneeId, filter, actorId));
+      const displayed = taskAssignment ? await todosWithAssignees(tx, filtered) : filtered.map(toTodo);
+      for (const todo of displayed) columns[todo.status].push(todo);
       return { sprint: toSprint(sprint, todos), columns } satisfies SprintBoardResponse;
     });
     res.json(board);
@@ -111,7 +116,7 @@ export function createBoardReadRouter(storage: Storage, taskAssignment = false) 
           a.sprintId === b.sprintId
             ? (a.sprintId === null ? 0 : statusRank[a.status] - statusRank[b.status]) || byOrder(a, b)
             : (a.sprintId ?? '').localeCompare(b.sprintId ?? ''));
-      return taskAssignment ? Promise.all(filtered.map((todo) => todoWithAssignee(tx, todo))) : filtered.map(toTodo);
+      return taskAssignment ? todosWithAssignees(tx, filtered) : filtered.map(toTodo);
     });
     res.json({ todos } satisfies TodoListResponse);
   }));

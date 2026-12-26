@@ -268,3 +268,31 @@ test('JSON assignment and its notification share rollback and unknown outcome fe
   assert.equal(written.notifications.length, 1);
   assert.equal(written.notifications[0].todo_id, task.id);
 });
+
+test('JSON scoped M009 reminder waits for assignment, excludes sibling tasks and expires at midnight', async t => {
+  const { file } = await testFile(t);
+  const store = await initializeJsonStorage(file);
+  let now = clock;
+  const day = '2026-04-04';
+  const scoped = todo('scoped reminder fixture', { dueDate: day });
+  const unrelated = todo('unrelated reminder fixture', { dueDate: day });
+  const worker = new ReminderWorker(store, Date.parse(day), () => now, { taskId: scoped.id, utcDay: day });
+  try {
+    await insertProjectFixture(store);
+    await store.write(projectScope, async tx => {
+      await tx.insertTodo(scoped);
+      await tx.insertTodo({ ...unrelated, assigneeId: owner.id });
+    });
+    assert.equal(await worker.runOnce(), 0);
+    await store.write(projectScope, tx => tx.updateTodo(scoped.id, { assigneeId: owner.id }));
+    assert.equal(await worker.runOnce(), 1);
+    assert.equal(await worker.runOnce(), 0);
+    const feed = await store.read(tx => tx.listNotifications(owner.id, { now, limit: 100 }));
+    assert.deepEqual(feed.map(row => [row.type, row.todo_id]), [['task_due_soon', scoped.id]]);
+    now += 86_400_000;
+    assert.equal(await worker.runOnce(), 0);
+  } finally {
+    await worker.close();
+    await store.close();
+  }
+});

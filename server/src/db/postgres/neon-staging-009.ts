@@ -1,4 +1,4 @@
-﻿import type { Pool, PoolClient } from 'pg';
+import type { Pool, PoolClient } from 'pg';
 import { grantEmailVerificationPrivileges, verificationOtpColumns } from './email-verification-grants.js';
 import { grantInvitationDeliveryPrivileges, deliveryUpdateColumns } from './invitation-delivery-grants.js';
 import { applyMigrations } from './migrate.js';
@@ -118,7 +118,19 @@ export async function assertNeon009Privileges(client: PoolClient, target: NeonSt
       WHERE n.nspname !~ '^pg_' AND n.nspname<>'information_schema'
     )
     SELECT r.rolcanlogin AND NOT (r.rolinherit OR r.rolsuper OR r.rolcreatedb OR r.rolcreaterole OR r.rolreplication OR r.rolbypassrls)
-      AND NOT EXISTS (SELECT FROM pg_auth_members WHERE member=r.oid OR roleid=r.oid)
+      AND NOT EXISTS (
+        SELECT FROM pg_auth_members m
+        WHERE m.member=r.oid
+          OR (
+            m.roleid=r.oid
+            AND NOT (
+              m.member=(SELECT datdba FROM pg_database WHERE datname=current_database())
+              AND m.admin_option
+              AND NOT m.inherit_option
+              AND NOT m.set_option
+            )
+          )
+      )
       AND NOT has_database_privilege(r.oid,current_database(),'CREATE,TEMP,CONNECT WITH GRANT OPTION')
       AND has_database_privilege(r.oid,current_database(),'CONNECT')
       AND has_schema_privilege(r.oid,$1,'USAGE')
