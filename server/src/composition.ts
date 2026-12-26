@@ -9,6 +9,7 @@ import { env } from './config/env.js';
 import { openJsonStorage } from './db/json-storage.js';
 import { readRuntimePostgresConfig, readStorageMode, testDatabaseName } from './db/postgres/config.js';
 import { createPostgresPool, withPostgresClient } from './db/postgres/pool.js';
+import { production, readProductionTarget, verifyProductionApplicationReadiness, type ProductionTarget } from './db/postgres/production.js';
 import { createPostgresReader, createPostgresStorage } from './db/postgres/reader.js';
 import { verifyNeon009ApplicationReadiness, verifyProjectTeamsReadiness, verifyEmailOtpReadiness, verifyLocalCutoverApplicationReadiness, verifyLocalFinalReadiness, verifyPostgresReadiness, verifyRealRehearsalReadiness } from './db/postgres/readiness.js';
 import { readRealRehearsalConfig, realRehearsal } from './db/postgres/real-rehearsal.js';
@@ -103,10 +104,20 @@ async function openPostgres(target: PostgresTestSchema | undefined, emailProvide
     throw new Error('PostgreSQL test startup requires an owned test schema.');
   }
   const verificationEnabled = emailProvider !== undefined;
+  let productionTarget: ProductionTarget | undefined;
   const { schema, database, pool, localCutover } = target
     ? { schema: target.name, database: testDatabaseName, pool: target.openApplicationPool(), localCutover: false }
     : (() => {
       const { connection, schema } = readRuntimePostgresConfig(env.DATABASE_URL, env.POSTGRES_SCHEMA);
+      if (schema === production.schema) {
+        if (env.NODE_ENV !== 'production' || !verificationEnabled || !userProfile || !taskAssignment) {
+          throw Object.assign(new Error('Production PostgreSQL requires the full application profile.'),
+            { code: 'POSTGRES_PRODUCTION_PROFILE' });
+        }
+        productionTarget = readProductionTarget('app', { ...process.env,
+          NEON_PROD_SCHEMA: schema, NEON_PROD_APP_URL: env.DATABASE_URL });
+        return { schema, database: production.database, pool: createPostgresPool(productionTarget.connection), localCutover: false };
+      }
       const localCutover = isLocalCutoverTarget(connection, schema);
       if (localCutover) {
         assertLocalCutoverConfig(connection, schema);
@@ -119,7 +130,8 @@ async function openPostgres(target: PostgresTestSchema | undefined, emailProvide
     })();
   try {
     if (target) observe?.(pool);
-    if (localCutover) await verifyLocalCutoverApplicationReadiness(pool, taskAssignment ? 9 : userProfile ? 8 : verificationEnabled ? 7 : 1);
+    if (productionTarget) await verifyProductionApplicationReadiness(pool, productionTarget);
+    else if (localCutover) await verifyLocalCutoverApplicationReadiness(pool, taskAssignment ? 9 : userProfile ? 8 : verificationEnabled ? 7 : 1);
     else if (verificationEnabled) await verifyEmailOtpReadiness(pool, schema, database, userProfile, taskAssignment);
     else if (teamsEnabled) await verifyProjectTeamsReadiness(pool, schema, database);
     else await verifyPostgresReadiness(pool, schema, database);

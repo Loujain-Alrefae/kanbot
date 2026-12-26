@@ -11,7 +11,13 @@ import { grantRegistrationPrivileges, registrationContextColumns } from './regis
 import { migrationCatalogDigest, readMigrationCatalog, readUpgradeManifest } from './upgrade009.js';
 import { grantUserProfilePrivileges, userProfileUpdateColumns } from './user-profile-grants.js';
 
-const marker = 'kanbot:m009:synthetic-schema:v1:';
+export interface M009SchemaProfile {
+  roles: { migrator: string; app: string; reader: string };
+  marker: string;
+}
+
+const stagingProfile = { roles: neon009Roles, marker: 'kanbot:m009:synthetic-schema:v1:' };
+const marker = stagingProfile.marker;
 const baseWrites = ['projects', 'sprints', 'todos'];
 const updates = {
   users: userProfileUpdateColumns,
@@ -54,14 +60,14 @@ function schemaName(target: NeonStagingTarget) {
   return '"' + target.schema + '"';
 }
 
-async function schemaIdentity(client: PoolClient, schema: string) {
+export async function readM009SchemaIdentity(client: PoolClient, schema: string) {
   return (await client.query<{ owner: string; marker: string | null }>(`
     SELECT pg_get_userbyid(nspowner) AS owner, obj_description(oid, 'pg_namespace') AS marker
     FROM pg_namespace WHERE nspname=$1`, [schema])).rows[0];
 }
 
 /** Catalog baseline sealed in the schema comment on fresh provisioning by the trusted migrator. */
-async function fingerprint(client: PoolClient, schema: string) {
+async function fingerprint(client: PoolClient, schema: string, owner: string) {
   await client.query('SET LOCAL search_path TO pg_catalog');
   const catalog = await readMigrationCatalog(client, schema);
   const { rows } = await client.query<{ clean: boolean }>(`
@@ -83,33 +89,37 @@ async function fingerprint(client: PoolClient, schema: string) {
       AND NOT EXISTS (SELECT FROM pg_policy WHERE polrelid IN (SELECT oid FROM rel))
       AND NOT EXISTS (SELECT FROM pg_rewrite WHERE ev_class IN (SELECT oid FROM rel))
       AND NOT EXISTS (SELECT FROM pg_inherits WHERE inhrelid IN (SELECT oid FROM rel)
-        OR inhparent IN (SELECT oid FROM rel)) AS clean`, [schema, neon009Roles.migrator, tables, sequences]);
+        OR inhparent IN (SELECT oid FROM rel)) AS clean`, [schema, owner, tables, sequences]);
   if (!rows[0]?.clean) throw new Error('NEON_STAGING_M009_OBJECTS');
   return migrationCatalogDigest(catalog);
 }
 
-async function grantPrivileges(client: PoolClient, target: NeonStagingTarget) {
-  const schema = schemaName(target);
-  const { app, reader } = neon009Roles;
+export async function grantM009Privileges(client: PoolClient, name: string, profile: M009SchemaProfile) {
+  const schema = sqlIdentifier(name);
+  const { app, reader } = profile.roles;
   const relations = (names: readonly string[]) => names.map((name) => schema + '.' + name).join(', ');
   await client.query(`
-    GRANT USAGE ON SCHEMA ${schema} TO "${app}", "${reader}";
-    GRANT SELECT ON ${relations(tables)} TO "${reader}";
-    GRANT SELECT ON ${relations(sequences)} TO "${reader}";
-    GRANT SELECT ON ${relations(['schema_migrations', 'users', ...baseWrites])} TO "${app}";
-    GRANT INSERT ON ${schema}.users TO "${app}";
-    GRANT INSERT, UPDATE, DELETE ON ${relations(baseWrites)} TO "${app}";
+    GRANT USAGE ON SCHEMA ${schema} TO ${sqlIdentifier(app)}, ${sqlIdentifier(reader)};
+    GRANT SELECT ON ${relations(tables)} TO ${sqlIdentifier(reader)};
+    GRANT SELECT ON ${relations(sequences)} TO ${sqlIdentifier(reader)};
+    GRANT SELECT ON ${relations(['schema_migrations', 'users', ...baseWrites])} TO ${sqlIdentifier(app)};
+    GRANT INSERT ON ${schema}.users TO ${sqlIdentifier(app)};
+    GRANT INSERT, UPDATE, DELETE ON ${relations(baseWrites)} TO ${sqlIdentifier(app)};
   `);
-  await grantProjectMembersPrivileges(client, target.schema, app);
-  await grantEmailVerificationPrivileges(client, target.schema, app, true);
-  await grantRegistrationPrivileges(client, target.schema, app, 'context');
-  await grantInvitationDeliveryPrivileges(client, target.schema, app);
-  await grantUserProfilePrivileges(client, target.schema, app);
-  await grantNotificationPrivileges(client, target.schema, app);
+  await grantProjectMembersPrivileges(client, name, app);
+  await grantEmailVerificationPrivileges(client, name, app, true);
+  await grantRegistrationPrivileges(client, name, app, 'context');
+  await grantInvitationDeliveryPrivileges(client, name, app);
+  await grantUserProfilePrivileges(client, name, app);
+  await grantNotificationPrivileges(client, name, app);
 }
 
 export async function assertNeon009Privileges(client: PoolClient, target: NeonStagingTarget, role: 'app' | 'reader') {
   schemaName(target);
+  return assertM009Privileges(client, target.schema, role, stagingProfile);
+}
+
+export async function assertM009Privileges(client: PoolClient, schema: string, role: 'app' | 'reader', profile: M009SchemaProfile) {
   const { rows } = await client.query<{ approved: boolean }>(`
     WITH actor AS (SELECT * FROM pg_roles WHERE rolname=$2),
     relations AS (
@@ -161,11 +171,11 @@ export async function assertNeon009Privileges(client: PoolClient, target: NeonSt
           AND (p.proowner=r.oid OR (p.prosecdef AND has_function_privilege(r.oid,p.oid,'EXECUTE'))))
       AND NOT EXISTS (SELECT FROM pg_foreign_server f WHERE has_server_privilege(r.oid,f.oid,'USAGE'))
       AS approved FROM actor r`,
-    [target.schema, neon009Roles[role], role === 'app', tables, sequences, baseWrites, JSON.stringify(updates), memberInsert]);
+    [schema, profile.roles[role], role === 'app', tables, sequences, baseWrites, JSON.stringify(updates), memberInsert]);
   if (!rows[0]?.approved) throw new Error('NEON_STAGING_M009_GRANTS');
 }
 
-async function assertSchemaAcl(client: PoolClient, schema: string) {
+async function assertSchemaAcl(client: PoolClient, schema: string, profile: M009SchemaProfile) {
   const { rows } = await client.query<{ clean: boolean }>(`
     WITH ns AS (SELECT * FROM pg_namespace WHERE nspname=$1),
     rel AS (SELECT * FROM pg_class WHERE relnamespace=(SELECT oid FROM ns)),
@@ -177,27 +187,43 @@ async function assertSchemaAcl(client: PoolClient, schema: string) {
     )
     SELECT NOT EXISTS (SELECT FROM grants WHERE grantor<>owner OR (grantee<>owner
       AND (is_grantable OR grantee NOT IN (SELECT oid FROM pg_roles WHERE rolname=ANY($2::name[])))))
-      AS clean`, [schema, [neon009Roles.app, neon009Roles.reader]]);
+      AS clean`, [schema, [profile.roles.app, profile.roles.reader]]);
   if (!rows[0]?.clean) throw new Error('NEON_STAGING_M009_GRANTS');
 }
 
+function sqlIdentifier(value: string) {
+  if (!/^[a-z_][a-z0-9_]{0,62}$/.test(value)) throw new Error('M009_INVALID_IDENTIFIER');
+  return '"' + value + '"';
+}
+
 export async function assertNeon009Schema(client: PoolClient, target: NeonStagingTarget) {
-  const name = schemaName(target);
-  const identity = await schemaIdentity(client, target.schema);
-  if (identity?.owner !== neon009Roles.migrator || !identity.marker?.startsWith(marker)) {
+  schemaName(target);
+  return assertM009Schema(client, target.schema, stagingProfile, await readManifest());
+}
+
+export async function sealM009Schema(client: PoolClient, schema: string, profile: M009SchemaProfile) {
+  const digest = await fingerprint(client, schema, profile.roles.migrator);
+  if (!/^kanbot:[a-z0-9:-]+:$/.test(profile.marker)) throw new Error('M009_INVALID_MARKER');
+  await client.query(`COMMENT ON SCHEMA ${sqlIdentifier(schema)} IS '${profile.marker}${digest}'`);
+}
+
+export async function assertM009Schema(client: PoolClient, schema: string, profile: M009SchemaProfile,
+  manifest: readonly { version: number; filename: string; checksum: string }[]) {
+  const name = sqlIdentifier(schema);
+  const identity = await readM009SchemaIdentity(client, schema);
+  if (identity?.owner !== profile.roles.migrator || !identity.marker?.startsWith(profile.marker)) {
     throw new Error('NEON_STAGING_M009_SCHEMA_IDENTITY');
   }
-  if (identity.marker !== marker + await fingerprint(client, target.schema)) {
+  if (identity.marker !== profile.marker + await fingerprint(client, schema, profile.roles.migrator)) {
     throw new Error('NEON_STAGING_M009_OBJECTS');
   }
-  const manifest = await readManifest();
   const { rows } = await client.query<{ version: number; filename: string; checksum: string }>(
     `SELECT version, filename, checksum FROM ${name}.schema_migrations ORDER BY version`);
   if (rows.length !== manifest.length || rows.some(({ version, filename, checksum }, index) =>
     version !== manifest[index]?.version || filename !== manifest[index].filename || checksum !== manifest[index].checksum)) {
     throw new Error('NEON_STAGING_M009_HISTORY');
   }
-  await assertSchemaAcl(client, target.schema);
+  await assertSchemaAcl(client, schema, profile);
 }
 
 export async function provisionNeon009Schema() {
@@ -214,7 +240,7 @@ export async function provisionNeon009WithPool(pool: Pool, target: NeonStagingTa
   return withPostgresClient(pool, (client) => inPostgresTransaction(client, async () => {
     await assertNeonStagingIdentity(client, target);
     await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [marker + target.schema]);
-    const existing = await schemaIdentity(client, target.schema);
+    const existing = await readM009SchemaIdentity(client, target.schema);
     let applied: number[] = [];
     if (existing) {
       await assertNeon009Schema(client, target);
@@ -223,9 +249,8 @@ export async function provisionNeon009WithPool(pool: Pool, target: NeonStagingTa
     } else {
       await client.query(`CREATE SCHEMA ${name}`);
       applied = await applyMigrations(client, target.schema, manifest);
-      await grantPrivileges(client, target);
-      const digest = await fingerprint(client, target.schema);
-      await client.query(`COMMENT ON SCHEMA ${name} IS '${marker}${digest}'`);
+      await grantM009Privileges(client, target.schema, stagingProfile);
+      await sealM009Schema(client, target.schema, stagingProfile);
       await assertNeon009Schema(client, target);
     }
     for (const table of tables.filter((table) => table !== 'schema_migrations')) {
