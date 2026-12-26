@@ -134,11 +134,11 @@
   /* board lanes: one tint per status (light only), a dot color in both themes */
   --lane-todo: #E6E3FF;
   --lane-progress: #FFE7A3;
-  --lane-review: #FFD2C7;
+  --lane-review: #D5EEFC;
   --lane-done: #C8F0D6;
   --dot-todo: #6C63F0;
   --dot-progress: #D9A100;
-  --dot-review: #E8765F;
+  --dot-review: #38A9DB;
   --dot-done: #22A559;
   --signal: #22C55E;
 
@@ -232,7 +232,7 @@
   --lane-done: #1A1D24;
   --dot-todo: #8B8FF8;
   --dot-progress: #F5C84C;
-  --dot-review: #F08C7A;
+  --dot-review: #56BDF0;
   --dot-done: #4ADE80;
   --signal: #4ADE80;
 

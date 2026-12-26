@@ -2,7 +2,7 @@ import type { ReactNode } from "react"
 import { ShortcutsHelpButton } from "@/components/ShortcutsHelpButton"
 import { useProjectPermissions } from "@/features/projects/useProjectPermissions"
 import { ProjectRoleBadge } from "@/features/projects/components/ProjectRoleBadge"
-import { ThemeToggle } from "@/components/ThemeToggle"
+import { DesktopHeaderControls } from "./DesktopHeaderControls"
 import { AskAiButton } from "@/features/ai/components/AskAiButton"
 
 interface PageHeaderProps {
@@ -26,7 +26,7 @@ export function PageHeader({ title, meta, actions }: PageHeaderProps) {
         <div className="flex items-center gap-4">
             {actions}
             {can("aiChat") && <AskAiButton />}
-            <ThemeToggle variant="outline" className="hidden size-10 lg:inline-flex" />
+            <DesktopHeaderControls />
         </div>
     </header>
     )
