@@ -11,9 +11,14 @@ import icon from "@/assets/kanbot-icon.svg"
 import { Sidebar } from "./Sidebar"
 import { Hotkeys } from "@/features/shortcuts/Hotkeys"
 import { ThemeToggle } from "../ThemeToggle"
+import { useMediaQuery } from "@/hooks/useMediaQuery"
+import { HeaderNotificationSlot } from "./header-notification-slot"
 
 export function AppShell() {
     const [mobileOpen, setMobileOpen] = useState(false)
+    const [mobileNotificationSlot, setMobileNotificationSlot] = useState<HTMLDivElement | null>(null)
+    const [desktopNotificationSlot, setDesktopNotificationSlot] = useState<HTMLDivElement | null>(null)
+    const desktop = useMediaQuery("(min-width: 64rem)")
     const collapsed = useSidebarStore((s) => s.collapsed)
     const profileRoute = useMatch("/profile")
 
@@ -31,8 +36,8 @@ export function AppShell() {
 
         <div className="flex min-w-0 flex-1 flex-col">
             {/* Below 1024px: top bar with a menu button that opens the full sidebar in a sheet */}
-                <div className="flex items-center justify-between gap-2 border-b px-4 py-2 sm:px-6 lg:justify-end">
-                <div className="flex items-center gap-2 lg:hidden">
+            <div className="flex items-center justify-between gap-2 border-b px-4 py-2 sm:px-6 lg:hidden">
+                <div className="flex items-center gap-2">
                     <Button
                     variant="ghost"
                     size="icon"
@@ -45,12 +50,18 @@ export function AppShell() {
                     <img src={icon} alt="" width={30} height={30} />
                     <span className="font-display text-xl font-extrabold tracking-tight">Kanbot</span>
                 </div>
-                <div className="flex items-center gap-2"><NotificationBell /><ThemeToggle variant="outline" className="size-10 lg:hidden" /></div>
+                <div className="flex items-center gap-2">
+                    <div ref={setMobileNotificationSlot} className="contents" />
+                    <ThemeToggle variant="outline" className="size-10" />
                 </div>
-                
+            </div>
+            <NotificationBell triggerContainer={desktop ? desktopNotificationSlot : mobileNotificationSlot} />
+
             {!profileRoute && <EmailVerificationNotice />}
             <main className="min-w-0 flex-1">
-            <Outlet />
+            <HeaderNotificationSlot.Provider value={setDesktopNotificationSlot}>
+                <Outlet />
+            </HeaderNotificationSlot.Provider>
             </main>
         </div>
 

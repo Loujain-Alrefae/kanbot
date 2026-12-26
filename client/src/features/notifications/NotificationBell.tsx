@@ -1,4 +1,5 @@
 import { useRef, useState } from "react"
+import { createPortal } from "react-dom"
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { Bell, Settings } from "lucide-react"
 import { useLocation, useNavigate } from "react-router"
@@ -16,12 +17,12 @@ type Notice = {
 type Page = { notifications: Notice[]; nextCursor: string | null }
 const base = "/me/notifications"
 
-export function NotificationBell() {
+export function NotificationBell({ triggerContainer }: { triggerContainer: HTMLElement | null }) {
     const version = useAuthStore((state) => state.sessionVersion)
-    return <NotificationPanel key={version} version={version} />
+    return <NotificationPanel key={version} version={version} triggerContainer={triggerContainer} />
 }
 
-function NotificationPanel({ version }: { version: number }) {
+function NotificationPanel({ version, triggerContainer }: { version: number; triggerContainer: HTMLElement | null }) {
     const [open, setOpen] = useState(false)
     const openingPreferences = useRef(false)
     const cache = useQueryClient()
@@ -66,13 +67,13 @@ function NotificationPanel({ version }: { version: number }) {
             void feed.refetch()
         }
     }}>
-        <DialogTrigger render={<Button variant="outline" size="icon" />} data-slot="button"
+        {triggerContainer && createPortal(<DialogTrigger render={<Button variant="outline" size="icon" />} data-slot="button"
             aria-label="Notifications" className="relative size-10 active:translate-y-px">
             <Bell className="size-5" aria-hidden="true" />
             {!!unread.data?.count && <span className="absolute -end-2 -top-2 rounded-full bg-primary px-1 text-xs text-primary-foreground">
                 {unread.data.count > 99 ? "99+" : unread.data.count}
             </span>}
-        </DialogTrigger>
+        </DialogTrigger>, triggerContainer)}
         <DialogContent className="max-h-[85dvh] overflow-y-auto">
             <DialogHeader>
                 <DialogTitle>Notifications</DialogTitle>

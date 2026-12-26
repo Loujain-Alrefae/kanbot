@@ -13,7 +13,7 @@ import { Link, useLocation, useNavigate } from "react-router"
 import { ApiError } from "@/api/client"
 import { profileApi, profileKey } from "@/api/profile"
 import { ErrorState } from "@/components/ErrorState"
-import { ThemeToggle } from "@/components/ThemeToggle"
+import { DesktopHeaderControls } from "@/components/layout/DesktopHeaderControls"
 import { UserAvatar } from "@/components/UserAvatar"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -264,7 +264,7 @@ export function ProfilePage() {
     return <>
         <header className="flex min-h-16 items-center justify-between gap-3 border-b px-4 py-3 sm:px-6">
             <h1 className="font-display text-xl font-extrabold tracking-tight">My Profile</h1>
-            <ThemeToggle variant="outline" className="hidden size-10 lg:inline-flex" />
+            <DesktopHeaderControls />
         </header>
         <div className="mx-auto max-w-6xl space-y-5 px-4 py-5 sm:px-6 lg:py-7">
             {profile.isPending ? <div role="status" aria-label="Loading profile" className="space-y-5">
